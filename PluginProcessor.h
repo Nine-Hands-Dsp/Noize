@@ -1,0 +1,85 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <atomic>
+#include "NoizeDSP.h"
+
+//==============================================================================
+// NOIZE (NINE HANDS | DSP) : transposeur d'octave chaotique (+1 / +2), voir NoizeDSP.h.
+// Anti-gel v2 : aucun appel a l'hote ni recherche de parametre par nom depuis le thread audio.
+//==============================================================================
+struct NoizePreset { const char* name; float panic, chaos, speed, rise, blend; };   // 0..1, rise en ms
+
+class NoizeProcessor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    enum Id { pPanic, pChaos, pSpeed, pRise, pInput, pGate, pBlend, pOutput, pMode, pOct1, pOct2, pMidiFs, numParams };
+    static constexpr int numKnobs = 8, numLearn = 11;         // commandes assignables : tout sauf pMidiFs
+    static const char* id (int i);
+    static const char* label (int i);
+
+    NoizeProcessor();
+
+    void prepareToPlay (double, int) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "Noize"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.2; }
+
+    static const std::vector<NoizePreset>& factoryPresets();
+    int getNumPrograms() override { return (int) factoryPresets().size(); }
+    int getCurrentProgram() override { const int c = currentPreset.load(); return c >= 0 && c < getNumPrograms() ? c : 0; }
+    void setCurrentProgram (int i) override;
+    const juce::String getProgramName (int i) override;
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    bool saveUser (int slot);
+    bool loadUser (int slot);
+    juce::String presetName() const;
+    void setPlain (int i, float plain);                       // thread de messages, avec geste
+    float plain (int i) const { return raw[i]->load (std::memory_order_relaxed); }
+    juce::String valueText (int i) const;
+    bool isLatch() const { return plain (pMode) > 0.5f; }
+    int octaveNow() const { return plain (pOct2) > 0.5f ? 2 : plain (pOct1) > 0.5f ? 1 : 0; }
+    void pressFoot (int which, bool down);                    // footswitch de la facade (0 = +1, 1 = +2)
+    void clearMidi() { for (auto& c : ccMap) c = -1; }
+
+    juce::AudioProcessorValueTreeState apvts;
+    std::atomic<int> ccMap[numLearn], learnTarget { -1 }, lastLearned { -1 };
+    std::atomic<int> currentPreset { 0 };                     // 0.. usine, 100 + n = utilisateur
+    std::atomic<bool> edited { false };                       // reglages modifies depuis le chargement du preset
+    std::atomic<int> presetSerial { 0 }, uiSizeIdx { -1 };
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    static juce::StringArray notInPresets() { return { "oct1", "oct2", "mode", "midiFs" }; }
+    void timerCallback() override;
+    void handleEvent (const juce::MidiMessage&);
+    void queue (int i, float plainValue);
+    float live (int i) const { return pendingSet[i].load (std::memory_order_acquire) ? pending[i].load (std::memory_order_relaxed) : plain (i); }
+    void footFromMidi (int which, int value);
+
+    std::atomic<float>* raw[numParams] {};
+    juce::RangedAudioParameter* prm[numParams] {};
+    std::atomic<float> pending[numParams]; std::atomic<bool> pendingSet[numParams];
+    std::atomic<int> pendingProgram { -1 };
+
+    // pedale d'expression : rampe entre deux CC, course apprise automatiquement
+    struct Ramp { bool active = false; float value = 0, target = 0, step = 0, lo = 1, hi = 0; int left = 0, msb = -1; juce::int64 last = 0; } ramps[numKnobs];
+    int prevCC[2] {};
+    juce::int64 clock = 0;
+    double sr = 48000;
+    noize::Engine engine;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NoizeProcessor)
+};
