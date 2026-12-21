@@ -1,5 +1,9 @@
 # Changelog Noize
 
+## 1.2.0 (21/12/2026)
+- Panic : le tremblement est en partie propre à chacune des deux têtes de lecture ; en montant Panic, le niveau remonte d'environ 2 dB et la modulation d'amplitude baisse.
+- Panic : nouvelle loi de tremblement, plus juste sur toute la course.
+
 ## 1.1.1 (21/12/2026)
 - Façade : embases jack ramenées à la taille de celles des autres pédales doubles (Synthetika), la bande sombre entre le bord de la fenêtre et le boîtier redevient étroite ; inscriptions IN / OUT replacées.
 
