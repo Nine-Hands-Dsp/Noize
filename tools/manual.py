@@ -42,7 +42,7 @@ S = {n: ParagraphStyle(n, **kw) for n, kw in dict(h1=dict(fontName='PopB', fontS
 P = lambda t, s='p': Paragraph(t, S[s]); B = lambda L: [P('•&nbsp;&nbsp;' + t) for t in L]
 def T(rows, w):
     t = Table([[P(x, 'cb' if i == 0 or j == 0 else 'c') for j, x in enumerate(r)] for i, r in enumerate(rows)], colWidths=[v * mm for v in w], repeatRows=1)
-    t.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'), ('BACKGROUND', (0, 0), (-1, 0), LIGHT), ('LINEBELOW', (0, 0), (-1, 0), .9, ACCD), ('LINEBELOW', (0, 1), (-1, -1), .3, colors.HexColor('#DADCC4')), ('TOPPADDING', (0, 0), (-1, -1), 3), ('BOTTOMPADDING', (0, 0), (-1, -1), 3)])); return t
+    t.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'), ('BACKGROUND', (0, 0), (-1, 0), LIGHT), ('LINEBELOW', (0, 0), (-1, 0), .9, ACCD), ('LINEBELOW', (0, 1), (-1, -1), .3, colors.HexColor('#DADCC4')), ('TOPPADDING', (0, 0), (-1, -1), 2.5), ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5)])); return t
 W = A4[0] - 36 * mm
 F = [NextPageTemplate('p'), Spacer(1, 1), PageBreak(), P('1. Présentation', 'h1'),
  P('<b>Noize</b> fait bondir la guitare d’une ou deux octaves, puis dérègle ce son jusqu’au cri. Au repos, la guitare passe telle quelle ; dès que vous appuyez sur un footswitch, elle part vers l’aigu avec le désordre que vous avez réglé.'),
@@ -68,7 +68,7 @@ import re as _r
 cpp = open(os.path.join(R, 'PluginProcessor.cpp')).read(); pr = _r.findall(r'\{ "([^"]+)",\s+([\d.]+)f, ([\d.]+)f, ([\d.]+)f,\s*([\d.]+)f, ([\d.]+)f \}', cpp); assert len(pr) == 10
 desc = {'Alpha Panic': 'Le point de départ : tout à mi-course.', 'Clean Octave': 'Octave propre, sans désordre.', 'Breakdown Stab': 'Coup bref et instable pour les cassures.', 'Slow Siren': 'Sirène qui monte en moins d’une seconde.', 'Horror Swell': 'Montée lente et inquiétante.', 'Broken Radio': 'Métallique et tremblant.', 'Creepy Double': 'Octave mal accordée sous laquelle la guitare reste.', 'Ghost Layer': 'Ombre discrète derrière la guitare.', 'Metal Tube': 'Résonance de tube, peu de désordre.', 'Full Meltdown': 'Tout à fond, ou presque.'}
 ms = lambda v: '1,5 s' if float(v) >= 1500 else (v.rstrip('0').rstrip('.') or '0').replace('.', ',') + ' ms'; pc = lambda v: f'{round(float(v) * 100)} %'
-F += [P('6. Presets', 'h1'), P('Les presets d’usine règlent PANIC, CHAOS, SPEED, RISE et BLEND. Ils ne touchent ni aux niveaux, ni au gate, ni aux footswitchs. Une étoile après le nom signale un réglage modifié.'),
+F += [PageBreak(), P('6. Presets', 'h1'), P('Les presets d’usine règlent PANIC, CHAOS, SPEED, RISE et BLEND. Ils ne touchent ni aux niveaux, ni au gate, ni aux footswitchs. Une étoile après le nom signale un réglage modifié.'),
  T([['Preset', 'Panic', 'Chaos', 'Speed', 'Rise', 'Blend', 'Caractère']] + [[n, pc(a), pc(b), pc(c), ms(d_), pc(e), desc[n]] for n, a, b, c, d_, e in pr], (32, 15, 15, 15, 17, 16, 64)),
  Spacer(1, 2 * mm), P('Neuf emplacements personnels (clic droit &gt; Save user preset) gardent aussi INPUT, GATE et OUTPUT. Ils sont communs à tous vos projets.'),
  P('7. Fenêtre et menu', 'h1')] + B(['<b>Potards</b> : glisser vers le haut ou le bas, Maj pour régler finement, molette, double-clic pour la valeur d’origine.', '<b>Plugin size</b> : 60, 75 ou 100 % ; <b>Default size</b> choisit la taille des nouvelles fenêtres. Le coin permet d’agrandir jusqu’à 150 %.', '<b>Glow intensity</b> : dose le halo rouge, de 25 à 100 %.'])
