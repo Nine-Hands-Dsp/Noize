@@ -5,6 +5,8 @@
 //   CHAOS : ecart de hauteur tire au hasard a chaque passage de tete, tenu pendant tout le passage
 //   PANIC : coup de hauteur au depart de chaque passage, qui retombe vers la note
 //   Tirages independants a gauche et a droite.
+//   Au repos seulement : +0,58 dB et leger adoucissement de l'extreme aigu (mesures de The Noise) ;
+//   effet allume, le son direct du blend reste neutre.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -32,9 +34,13 @@ struct Tune
     double halfWindowMs = 23.958;                     // ecart entre les deux tetes (41,74 Hz a +1, 125,2 Hz a +2)
     double chaosMax = 218.0, chaosPow = 1.10;         // cents : part tenue
     double kickRatio = 6.0, kickTauMs = 10.4;          // part qui retombe (x part tenue)
-    double panicMs = 1.40, panicPow = 2.81, panicHz = 398.0;   // amplitude du tremblement (ms), tirages par seconde
+    double panicMs = 1.45, panicPow = 1.35, panicHz = 398.0;   // amplitude du tremblement (ms), tirages par seconde
     double aa = 0.46;
-    double fbMs = 3.0, fbMax = 0.9, fbPow = 2.0, fbAp = -0.2;   // fbAp : coefficient passe-tout de la boucle
+    double fbMs = 3.0, fbMax = 0.88, fbPow = 2.0, fbAp = -0.2;  // fbAp : coefficient passe-tout de la boucle
+    double fbTrimDb = -1.5;                           // baisse de niveau de SPEED dans son dernier tiers
+    double extraMs = 3.0;                             // retard minimal de lecture (latence de l'octave mesuree : 11,6 ms)
+    double restDb = 0.58;                             // gain au repos (effet coupe)
+    double gateEnvMs = 15.0, gateHoldMs = 30.0, gateRelMs = 15.0, gateFloorDb = -108.0;
 };
 
 class Smooth
@@ -135,7 +141,7 @@ private:
         const double tau = 1.0 / std::max (1.0e-9, 1.0 - kickK);
         const double extra = std::min (life, 0.2 * fs) * ratio * (std::exp2 (cMax / 1200.0) - 1.0)
                            + tau * pMax * (1.0 - std::exp (-std::min (life, 0.2 * fs) / tau));
-        h.delay = window * (1.0 - p) + extra + 4.0;
+        h.delay = window * (1.0 - p) + extra + 4.0 + tune.extraMs * 0.001 * fs;
     }
     double read (double d) const
     {
@@ -150,6 +156,22 @@ private:
     std::vector<float> buf, fb; Head head[2]; Biquad aa[2];
 };
 
+// adoucissement de l'extreme aigu mesure sur The Noise (-0,7 dB a 8 kHz, -4,4 dB a 20 kHz) : un pole + un zero,
+// coefficients ajustes pour chaque frequence d'echantillonnage (moins de 0,25 dB d'ecart de 2 a 20 kHz)
+struct Rolloff
+{
+    double a = 1, z = 0, y = 0, x1 = 0;
+    void prepare (double fs)
+    {
+        static const double t[][3] { { 44100, 40000, 0.20 }, { 48000, 30750, 0.20 }, { 88200, 21250, 0.40 }, { 96000, 20250, 0.40 }, { 176400, 17000, 0.36 }, { 192000, 16750, 0.32 } };
+        int k = 0; while (k < 4 && fs > t[k + 1][0]) ++k;
+        const double u = std::clamp ((fs - t[k][0]) / (t[k + 1][0] - t[k][0]), 0.0, 1.0);
+        const double fc = t[k][1] + u * (t[k + 1][1] - t[k][1]); z = t[k][2] + u * (t[k + 1][2] - t[k][2]);
+        a = 1.0 - std::exp (-2.0 * kPi * fc / fs); y = x1 = 0;
+    }
+    float tick (float x) { y = a * ((1.0 - z) * x + z * x1) + (1.0 - a) * y; x1 = x; if (std::abs (y) < 1.0e-25) y = 0; return (float) y; }
+};
+
 class Engine
 {
 public:
@@ -157,11 +179,12 @@ public:
     void prepare (double sampleRate, uint32_t seed = 1)
     {
         fs = sampleRate;
-        for (int c = 0; c < 2; ++c) { ch[c].prepare (fs, seed + 17u * (uint32_t) c, tune); fast[c].prepare (4.0 * fs, 1); }
+        for (int c = 0; c < 2; ++c) { ch[c].prepare (fs, seed + 17u * (uint32_t) c, tune); roll[c].prepare (fs); }
         for (auto* s : { &sIn, &sOut, &sBlend, &sPanic, &sChaos, &sSpeed }) { s->prepare (fs, 12.0); s->snap (0); }
         first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
-        envK = (float) std::exp (-1.0 / (0.020 * fs)); wetUp = (float) (1.0 / (0.003 * fs)); wetDn = (float) (1.0 / (0.002 * fs));
-        gUp = (float) (1.0 - std::exp (-1.0 / (0.0015 * fs))); gDn = (float) (1.0 - std::exp (-1.0 / (0.030 * fs)));
+        envK = (float) std::exp (-1000.0 / (tune.gateEnvMs * fs)); wetUp = (float) (1.0 / (0.003 * fs)); wetDn = (float) (1.0 / (0.002 * fs));
+        gUp = (float) (1.0 - std::exp (-1.0 / (0.0015 * fs))); gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * fs)));
+        holdN = (int) (tune.gateHoldMs * 0.001 * fs); gFloor = dbToGain ((float) tune.gateFloorDb); rest = dbToGain ((float) tune.restDb);
     }
     float gateOpen() const { return gate; }
     float shiftNow() const { return (float) (semis / 24.0); }       // 0..1 : hauteur atteinte (animation)
@@ -172,7 +195,10 @@ public:
         const float in = dbToGain (p.inputDb), out = dbToGain (p.outputDb);
         if (first) { sIn.snap (in); sOut.snap (out); sBlend.snap (p.blend); sPanic.snap (p.panic); sChaos.snap (p.chaos); sSpeed.snap (p.speed); first = false; }
         const double target = p.octave == 2 ? 24.0 : p.octave == 1 ? 12.0 : 0.0;
-        const bool gateOn = p.gateDb > -89.5f; const float thr = dbToGain (p.gateDb);
+        // seuil reel mesure sur The Noise : -93,1 dB a -91,6 dB de course (affiche : -90 a 0 dB)
+        // au-dela de 75 % de course, le seuil monte un peu plus vite (The Noise coupe le signal d'essai de -18 dBFS des 80 %)
+        const float gx = (p.gateDb + 90.0f) / 90.0f, gk = std::clamp ((gx - 0.75f) / 0.05f, 0.0f, 1.0f);
+        const bool gateOn = p.gateDb > -89.5f; const float thr = dbToGain (-93.14f + 91.63f * gx + 2.5f * gk * gk);
         for (int i = 0; i < n; ++i)
         {
             const float gi = sIn.tick (in), go = sOut.tick (out), bl = sBlend.tick (p.blend);
@@ -182,12 +208,13 @@ public:
                 panicS = tune.panicMs * 0.001 * fs * std::pow ((double) pa, tune.panicPow);
                 chaosC = tune.chaosMax * std::pow ((double) chs, tune.chaosPow);
                 fbG = (float) (tune.fbMax * std::pow ((double) sp, tune.fbPow));
+                { const double u = std::max (0.0, ((double) sp - 0.65) / 0.35); fbTrim = dbToGain ((float) (tune.fbTrimDb * u * u)); }
                 wetG = bl; dryG = 1.0f - bl;                      // melange lineaire
             }
             // gate commun aux deux voies
             float pk = 0; for (int c = 0; c < numCh; ++c) { io[c][i] *= gi; pk = std::max (pk, std::abs (io[c][i])); }
             env = std::max (pk, env * envK);
-            if (! gateOn || env >= thr) hold = (int) (0.040 * fs); else if (hold > 0) --hold;
+            if (! gateOn || env >= thr) hold = holdN; else if (hold > 0) --hold;
             gate += ((hold > 0 ? 1.0f : 0.0f) - gate) * (hold > 0 ? gUp : gDn);
 
             // montee reguliere en demi-tons, retour immediat
@@ -205,11 +232,12 @@ public:
             if (semis != ratioOf) { ratioOf = semis; ratio = std::exp2 (semis / 12.0); for (int c = 0; c < numCh; ++c) ch[c].setCutoff (ratio); }
             for (int c = 0; c < numCh; ++c)
             {
-                const float dry = io[c][i] * gate; ch[c].write (dry); float y = dry;
+                const float dry = io[c][i] * (gFloor + (1.0f - gFloor) * gate); ch[c].write (dry);
+                const float dOut = roll[c].tick (dry) * rest; float y = dOut;
                 if (wet > 0)
                 {
-                    const float s = ch[c].tick (ratio, panicS, chaosC, fbG);
-                    y = dry * (1.0f - wet) + (dry * dryG + s * wetG) * wet;
+                    const float s = ch[c].tick (ratio, panicS, chaosC, fbG) * fbTrim;
+                    y = dOut * (1.0f - wet) + (dry * dryG + s * wetG) * wet;
                 }
                 io[c][i] = y * go;
             }
@@ -218,8 +246,8 @@ public:
     }
 private:
     double fs = 48000, semis = 0, from = 0, dest = 0, glide = 1, ratio = 1, ratioOf = 0, panicS = 0, chaosC = 0;
-    Channel ch[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed, fast[2];
-    float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbG = 0, wetG = 1, dryG = 0;
-    int hold = 0, oct = 0; unsigned ctr = 0; bool first = true;
+    Channel ch[2]; Rolloff roll[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed;
+    float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbG = 0, fbTrim = 1, wetG = 1, dryG = 0, gFloor = 0, rest = 1;
+    int hold = 0, holdN = 1, oct = 0; unsigned ctr = 0; bool first = true;
 };
 } // namespace noize
