@@ -1,5 +1,9 @@
 # Changelog Noize
 
+## 1.2.0 (21/12/2026)
+- Panic : le tremblement est maintenant en partie propre à chacune des deux têtes de lecture (35 %), comme sur The Noise : en montant Panic, le niveau remonte d'environ 2 dB et la modulation d'amplitude baisse, au lieu de l'inverse.
+- Panic : nouvelle loi (1,8 ms · x^1,5), recalée sur les 180 mesures de Klone faites aux mêmes positions sur les deux pédales : instabilité à 10 cents de The Noise en moyenne (25 en 1.0.0), niveau à 0,3 dB (1,0 dB).
+
 ## 1.1.1 (21/12/2026)
 - Façade : embases jack ramenées à la taille de celles des autres pédales doubles (Synthetika), la bande sombre entre le bord de la fenêtre et le boîtier redevient étroite ; inscriptions IN / OUT replacées.
 

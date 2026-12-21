@@ -3,7 +3,7 @@
 //   entree -> gate -> transposeur a deux tetes de lecture (fenetre sinus, croisement a puissance constante)
 //          -> SPEED (reinjection de 3 ms en phase inversee) -> blend -> sortie
 //   CHAOS : ecart de hauteur tire au hasard a chaque passage de tete, tenu pendant tout le passage
-//   PANIC : coup de hauteur au depart de chaque passage, qui retombe vers la note
+//   PANIC : tremblement rapide et aleatoire de la position de lecture, propre a chaque tete
 //   Tirages independants a gauche et a droite.
 //   Au repos seulement : +0,58 dB et leger adoucissement de l'extreme aigu (mesures de The Noise) ;
 //   effet allume, le son direct du blend reste neutre.
@@ -34,7 +34,7 @@ struct Tune
     double halfWindowMs = 23.958;                     // ecart entre les deux tetes (41,74 Hz a +1, 125,2 Hz a +2)
     double chaosMax = 218.0, chaosPow = 1.10;         // cents : part tenue
     double kickRatio = 6.0, kickTauMs = 10.4;          // part qui retombe (x part tenue)
-    double panicMs = 1.45, panicPow = 1.35, panicHz = 398.0;   // amplitude du tremblement (ms), tirages par seconde
+    double panicMs = 1.8, panicPow = 1.5, panicHz = 398.0, panicSplit = 0.35;   // amplitude (ms), tirages par seconde, part propre a chaque tete
     double aa = 0.46;
     double fbMs = 3.0, fbMax = 0.88, fbPow = 2.0, fbAp = -0.2;  // fbAp : coefficient passe-tout de la boucle
     double fbTrimDb = -1.5;                           // baisse de niveau de SPEED dans son dernier tiers
@@ -101,12 +101,15 @@ public:
         phase += (ratio - 1.0) / window;
         if (phase >= 1.0) phase -= 1.0;
         double out = 0;
-        // PANIC : tremblement aleatoire de la position de lecture, commun aux deux tetes (aucune derive lente)
-        lfo += tune.panicHz / fs; if (lfo >= 1.0) { lfo -= 1.0; v0 = v1; v1 = rnd(); }
-        const double jit = panicS * (1.0 + v0 + (v1 - v0) * (0.5 - 0.5 * std::cos (kPi * lfo)));
+        // PANIC : tremblement aleatoire de la position de lecture (aucune derive lente), en partie commun aux deux tetes,
+        // en partie propre a chacune : les tetes se desaccordent un peu, comme sur The Noise (niveau qui monte, AM qui baisse)
+        lfo += tune.panicHz / fs; const bool draw = lfo >= 1.0; if (draw) { lfo -= 1.0; v0 = v1; v1 = rnd(); }
+        const double sm = 0.5 - 0.5 * std::cos (kPi * lfo), shared = v0 + (v1 - v0) * sm, sp = tune.panicSplit;
         for (int k = 0; k < 2; ++k)
         {
             auto& h = head[k];
+            if (draw) { h.j0 = h.j1; h.j1 = rnd(); }
+            const double jit = panicS * (1.0 + (1.0 - sp) * shared + sp * (h.j0 + (h.j1 - h.j0) * sm));
             double p = phase + 0.5 * k; if (p >= 1.0) p -= 1.0;
             if (p < h.lastP - 0.25) launch (h, chaosC, p, ratio);      // la tete repart
             h.lastP = p;
@@ -126,7 +129,7 @@ public:
     }
 
 private:
-    struct Head { double delay = 0, chaos = 0, kick = 0, lastP = 0; };
+    struct Head { double delay = 0, chaos = 0, kick = 0, lastP = 0, j0 = 0, j1 = 0; };
 
     double rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (double) rng / 2147483648.0 - 1.0; }
 
