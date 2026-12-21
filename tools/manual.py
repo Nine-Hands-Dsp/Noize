@@ -1,0 +1,78 @@
+"""Notice Noize (francais uniquement), couverture noire minimale. Usage : python3 tools/manual.py"""
+import os, re, io
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib import colors
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import BaseDocTemplate, PageTemplate, NextPageTemplate, Frame, Paragraph, Spacer, Image as RL, Table, TableStyle, PageBreak, KeepTogether
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); FD = os.path.join(R, 'tools', 'manual_fonts')
+V = re.search(r'project\(Noize VERSION ([\d.]+)', open(os.path.join(R, 'CMakeLists.txt')).read())[1]; OUT = os.path.join(R, 'docs', f'Noize_Notice_FR_v{V}.pdf')
+for n, f in dict(Pop='Poppins-Regular', PopM='Poppins-Medium', PopB='Poppins-Bold', Title='BarlowCondensed-ExtraBold').items(): pdfmetrics.registerFont(TTFont(n, os.path.join(FD, f + '.ttf')))
+ACC, ACCD, DARK, GREY, LIGHT = [colors.HexColor(c) for c in ('#D6E61F', '#7C8700', '#1A1A1C', '#66665F', '#F4F7D6')]
+src = Image.open(os.path.join(R, 'design', 'shots', 'n_main.png')).convert('RGB'); k = src.height / 900
+def buf(im, fmt='PNG', **kw): b = io.BytesIO(); im.save(b, fmt, **kw); b.seek(0); return b
+# capture annotee
+ann = src.copy(); d = ImageDraw.Draw(ann); fnt = ImageFont.truetype(os.path.join(FD, 'Poppins-Bold.ttf'), int(18 * k))
+for n, x, y in [(1, 362, 57), (2, 108, 168), (3, 373, 168), (4, 638, 168), (5, 903, 168), (6, 128, 388), (7, 326, 388), (8, 530, 438), (9, 725, 388), (10, 923, 388), (11, 160, 772), (12, 831, 772)]:
+    r = 16 * k; x *= k; y *= k; d.ellipse((x - r, y - r, x + r, y + r), fill='white', outline=(20, 20, 22), width=int(2.5 * k)); d.text((x, y), str(n), font=fnt, fill=(20, 20, 22), anchor='mm')
+def cover_image():
+    a = Image.open(os.path.join(R, 'assets', 'background.png')).split()[3].resize(src.size, Image.LANCZOS); cut = Image.new('RGBA', src.size); cut.paste(src, (0, 0), a)
+    w, h = cut.size; pad = int(w * .16); c = Image.new('RGBA', (w + 2 * pad, pad + int(h * 1.22)), (0, 0, 0, 255)); yy, xx = np.mgrid[0:c.height, 0:c.width].astype(np.float32)
+    g = np.exp(-(((xx - c.width / 2) / (w * .6)) ** 2 + ((yy - pad - h * .45) / (h * .5)) ** 2)) * 26 * np.clip(np.minimum.reduce([xx, c.width - 1 - xx, yy, c.height - 1 - yy]) / (pad * .9), 0, 1) ** 2
+    c = Image.fromarray(np.dstack([g * .84, g * .9, g * .12, np.full_like(g, 255)]).astype(np.uint8), 'RGBA')
+    f = np.asarray(cut.transpose(Image.FLIP_TOP_BOTTOM)).astype(np.float32).copy(); f[..., 3] *= (np.clip(1 - np.arange(h) / (h * .2), 0, 1) ** 1.6 * .2)[:, None]
+    f = Image.fromarray(f.astype(np.uint8), 'RGBA').crop((0, 0, w, c.height - pad - h - 6)); c.alpha_composite(f, (pad, pad + h + 6)); c.alpha_composite(cut, (pad, pad)); return c.convert('RGB'), w, h, pad
+cov, cw, ch, pad = cover_image()
+def spaced(c, t, y_top, font, size, tr, col):
+    c.setFont(font, size); c.setFillColor(col); w = pdfmetrics.stringWidth(t, font, size) + tr * (len(t) - 1); o = c.beginText((A4[0] - w) / 2, A4[1] - y_top * mm - size * .72); o.setCharSpace(tr); o.textLine(t); c.drawText(o)
+def cover(c, doc):
+    W, H = A4; c.setFillColor(colors.black); c.rect(0, 0, W, H, fill=1, stroke=0); s = min(82 * mm / ch, 115 * mm / cw); w, h = cw * s, ch * s; top = 84 * mm + (82 * mm - h) / 2
+    c.drawImage(ImageReader(buf(cov, 'JPEG', quality=93)), (W - cov.width * s) / 2, H - top - (cov.height - pad) * s, cov.width * s, cov.height * s)
+    spaced(c, 'FRANÇAIS', 18, 'PopM', 8.5, 1.5, ACC); spaced(c, 'NOIZE', 194, 'Title', 30, 15, colors.white); spaced(c, 'Transposeur d’octave chaotique', 208, 'Pop', 10, 1.5, colors.HexColor('#BDC4B8'))
+    lg = ImageReader(os.path.join(FD, 'nine_hands_logo_blanc.png')); lw, lh = lg.getSize(); c.drawImage(lg, (W - 38 * mm) / 2, 22 * mm, 38 * mm, 38 * mm * lh / lw, mask='auto'); c.setFillColor(ACC); c.rect(0, 0, W, 3 * mm, fill=1, stroke=0)
+def page(c, doc):
+    c.setFillColor(ACC); c.rect(0, A4[1] - 3 * mm, A4[0], 3 * mm, fill=1, stroke=0); c.setFont('Pop', 8); c.setFillColor(GREY); c.drawString(18 * mm, 10 * mm, f'Noize v{V}  ·  NINE HANDS | DSP'); c.drawRightString(A4[0] - 18 * mm, 10 * mm, str(doc.page - 1))
+S = {n: ParagraphStyle(n, **kw) for n, kw in dict(h1=dict(fontName='PopB', fontSize=19, leading=24, textColor=ACCD, spaceBefore=8, spaceAfter=6, keepWithNext=1), h2=dict(fontName='PopM', fontSize=12.5, leading=17, textColor=DARK, spaceBefore=8, spaceAfter=3, keepWithNext=1),
+     p=dict(fontName='Pop', fontSize=9.6, leading=14.2, textColor=DARK, spaceAfter=5), c=dict(fontName='Pop', fontSize=8.6, leading=11.8, textColor=DARK), cb=dict(fontName='PopM', fontSize=8.6, leading=11.8, textColor=DARK)).items()}
+P = lambda t, s='p': Paragraph(t, S[s]); B = lambda L: [P('•&nbsp;&nbsp;' + t) for t in L]
+def T(rows, w):
+    t = Table([[P(x, 'cb' if i == 0 or j == 0 else 'c') for j, x in enumerate(r)] for i, r in enumerate(rows)], colWidths=[v * mm for v in w], repeatRows=1)
+    t.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'TOP'), ('BACKGROUND', (0, 0), (-1, 0), LIGHT), ('LINEBELOW', (0, 0), (-1, 0), .9, ACCD), ('LINEBELOW', (0, 1), (-1, -1), .3, colors.HexColor('#DADCC4')), ('TOPPADDING', (0, 0), (-1, -1), 3), ('BOTTOMPADDING', (0, 0), (-1, -1), 3)])); return t
+W = A4[0] - 36 * mm
+F = [NextPageTemplate('p'), Spacer(1, 1), PageBreak(), P('1. Présentation', 'h1'),
+ P('<b>Noize</b> fait bondir la guitare d’une ou deux octaves, puis dérègle ce son jusqu’au cri. Au repos, la guitare passe telle quelle ; dès que vous appuyez sur un footswitch, elle part vers l’aigu avec le désordre que vous avez réglé.'),
+ P('La pédale s’inspire de <b>The Noise</b> (Tallon Electric), une pédale née avec le groupe Alpha Wolf pour les cassures de metalcore. Son comportement a été calé sur des mesures : hauteur, instabilité, timbre, montée et gate.'),
+ P('2. Installation', 'h1'), P('<b>Windows</b> : copiez <i>Noize.vst3</i> dans <i>C:\\Program Files\\Common Files\\VST3</i>.'), P('<b>macOS</b> : copiez <i>Noize.vst3</i> dans <i>~/Library/Audio/Plug-Ins/VST3</i>, puis une seule fois dans le Terminal : <i>xattr -cr ~/Library/Audio/Plug-Ins/VST3/Noize.vst3</i>.'),
+ P('<b>Reaper</b> : Options &gt; Preferences &gt; Plug-ins &gt; VST &gt; Re-scan. Le plugin apparaît sous le fabricant Nine Hands DSP.'),
+ P('Premiers pas', 'h2')] + B(['Mettez l’inverseur sur <b>LATCH</b> et cliquez sur <b>+1 OCTAVE</b> : l’effet reste allumé pendant que vous réglez.', 'Partez du preset <b>Clean Octave</b>, puis montez PANIC, CHAOS et SPEED un par un pour entendre ce que fait chacun.', 'Repassez sur <b>HOLD</b> pour jouer : l’effet dure tant que le footswitch est enfoncé.']) + [
+ PageBreak(), P('3. Vue d’ensemble', 'h1'), RL(buf(ann), width=W * .92, height=W * .92 * ann.height / ann.width), Spacer(1, 4 * mm),
+ T([['N°', 'Commande', 'Rôle'], ['1', 'Barre de presets', 'preset en cours, flèches, clic = menu ; montre les valeurs pendant un réglage'], ['2', 'PANIC', 'tremblement rapide et aléatoire'], ['3', 'CHAOS', 'sauts de hauteur au hasard'], ['4', 'SPEED', 'résonance métallique'], ['5', 'RISE', 'temps de montée vers l’octave'],
+    ['6', 'INPUT', 'niveau d’entrée'], ['7', 'GATE', 'coupe le bruit entre les notes'], ['8', 'LATCH / HOLD', 'fonctionnement des footswitchs'], ['9', 'BLEND', 'mélange guitare / effet'], ['10', 'OUTPUT', 'niveau de sortie'], ['11', '+1 OCTAVE', 'une octave au-dessus ; halo rouge = active'], ['12', '+2 OCTAVE', 'deux octaves au-dessus ; halo rouge = active']], (12, 40, 122)),
+ PageBreak(), P('4. Les commandes', 'h1')]
+for h, t in [('PANIC (0 à 100 %)', 'Fait trembler la lecture du son, très vite et au hasard. Discret jusqu’à la moitié, il devient ensuite une texture râpeuse, proche d’un modulateur en anneau.'),
+ ('CHAOS (0 à 100 %)', 'Le son transposé est découpé en petits grains. CHAOS donne à chacun une hauteur tirée au hasard, avec un coup de hauteur au départ qui retombe vers la note. Les tirages sont différents à gauche et à droite : plus vous montez, plus le son est large.'),
+ ('SPEED (0 à 100 %)', 'Renvoie le son dans une boucle de 3 millisecondes. Le timbre se creuse puis résonne comme un tube ; tout en haut, la résonance est très forte.'),
+ ('RISE (0 à 1,5 s)', 'Temps que met la hauteur pour atteindre l’octave. La montée est régulière en demi-tons. À midi, elle dure 150 ms. Le retour est immédiat.'),
+ ('INPUT et OUTPUT (−24 à +24 dB)', 'Niveaux avant et après l’effet. Ils agissent aussi quand l’effet est au repos.'),
+ ('GATE (OFF, puis −90 à 0 dB)', 'Coupe le son quand la guitare passe sous le seuil. Il agit aussi au repos. Il est utile parce que l’octave rend le souffle plus audible.'),
+ ('BLEND (0 à 100 %)', 'À 100 %, vous n’entendez que l’effet. Vers 50 %, la guitare reste dessous ; vers 15 %, l’octave devient une ombre. Il n’agit que lorsqu’une octave est active.')]: F.append(KeepTogether([P(h, 'h2'), P(t)]))
+F += [P('5. Footswitchs et MIDI', 'h1')] + B(['<b>HOLD</b> : l’octave est active tant que vous appuyez.', '<b>LATCH</b> : un appui allume, un autre éteint. Appuyer sur l’autre footswitch change d’octave.', 'Si les deux octaves sont demandées en même temps, +2 l’emporte.', 'En HOLD, un projet s’ouvre toujours avec l’effet au repos.'])
+F += [P('MIDI Learn', 'h2'), P('Aucun CC n’est assigné d’origine. Faites un clic droit sur un potard, l’inverseur ou un footswitch, choisissez <b>MIDI Learn</b>, puis bougez la commande de votre pédalier. La barre du haut confirme le numéro.')] + B(['En HOLD, votre pédalier doit envoyer 127 à l’appui et 0 au relâchement.',
+ 'En LATCH, le menu MIDI propose deux réponses : <b>latching</b> (127 = allumé, 0 = éteint) ou <b>momentary</b> (chaque appui bascule).', 'Une pédale d’expression est lissée et sa course est apprise : balayez-la une fois en entier.', 'Les Program Change 1 à 10 rappellent les presets d’usine.'])
+import re as _r
+cpp = open(os.path.join(R, 'PluginProcessor.cpp')).read(); pr = _r.findall(r'\{ "([^"]+)",\s+([\d.]+)f, ([\d.]+)f, ([\d.]+)f,\s*([\d.]+)f, ([\d.]+)f \}', cpp); assert len(pr) == 10
+desc = {'Alpha Panic': 'Le point de départ : tout à mi-course.', 'Clean Octave': 'Octave propre, sans désordre.', 'Breakdown Stab': 'Coup bref et instable pour les cassures.', 'Slow Siren': 'Sirène qui monte en moins d’une seconde.', 'Horror Swell': 'Montée lente et inquiétante.', 'Broken Radio': 'Métallique et tremblant.', 'Creepy Double': 'Octave mal accordée sous laquelle la guitare reste.', 'Ghost Layer': 'Ombre discrète derrière la guitare.', 'Metal Tube': 'Résonance de tube, peu de désordre.', 'Full Meltdown': 'Tout à fond, ou presque.'}
+ms = lambda v: '1,5 s' if float(v) >= 1500 else (v.rstrip('0').rstrip('.') or '0').replace('.', ',') + ' ms'; pc = lambda v: f'{round(float(v) * 100)} %'
+F += [P('6. Presets', 'h1'), P('Les presets d’usine règlent PANIC, CHAOS, SPEED, RISE et BLEND. Ils ne touchent ni aux niveaux, ni au gate, ni aux footswitchs. Une étoile après le nom signale un réglage modifié.'),
+ T([['Preset', 'Panic', 'Chaos', 'Speed', 'Rise', 'Blend', 'Caractère']] + [[n, pc(a), pc(b), pc(c), ms(d_), pc(e), desc[n]] for n, a, b, c, d_, e in pr], (32, 15, 15, 15, 17, 16, 64)),
+ Spacer(1, 2 * mm), P('Neuf emplacements personnels (clic droit &gt; Save user preset) gardent aussi INPUT, GATE et OUTPUT. Ils sont communs à tous vos projets.'),
+ P('7. Fenêtre et menu', 'h1')] + B(['<b>Potards</b> : glisser vers le haut ou le bas, Maj pour régler finement, molette, double-clic pour la valeur d’origine.', '<b>Plugin size</b> : 60, 75 ou 100 % ; <b>Default size</b> choisit la taille des nouvelles fenêtres. Le coin permet d’agrandir jusqu’à 150 %.', '<b>Glow intensity</b> : dose le halo rouge, de 25 à 100 %.'])
+F += [P('8. Conseils', 'h1')] + B(['Dans Reaper, placez Noize <b>avant</b> Ampire : l’ampli sature l’octave et la rend plus agressive.', 'Jouez une note seule ou une quinte en étouffant les autres cordes. Sur les accords, le résultat est volontairement confus.', 'Sur une guitare accordée très bas, essayez +2 OCTAVE : le résultat ressort mieux dans un mix chargé.', 'Automatisez CHAOS ou assignez-le à une pédale d’expression pour faire dérailler une note tenue.'])
+F += [KeepTogether([P('9. Caractéristiques', 'h1'), T([['Élément', 'Valeur'], ['Format', 'VST3 64 bits, Windows et macOS (Apple Silicon et Intel)'], ['Canaux', 'mono, stéréo, ou mono vers stéréo ; octaves traitées séparément à gauche et à droite'], ['Latence annoncée', '0 échantillon ; au repos, le son n’est pas retardé'], ['Effet actif', 'l’octave elle-même suit la note d’environ 25 ms en moyenne'], ['Transposition', '+12 ou +24 demi-tons, montée de 0 à 1,5 s'], ['Gate', 'OFF, ou seuil de −90 à 0 dB'], ['Automation', 'toutes les commandes, footswitchs compris']], (42, 132))])]
+doc = BaseDocTemplate(OUT, pagesize=A4, title=f'Noize - Notice v{V}', author='NINE HANDS | DSP', leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=18 * mm); fr = Frame(18 * mm, 18 * mm, W, A4[1] - 32 * mm, 0, 0, 0, 0)
+doc.addPageTemplates([PageTemplate('c', [fr], onPage=cover), PageTemplate('p', [fr], onPage=page)]); doc.build(F); print(OUT)
