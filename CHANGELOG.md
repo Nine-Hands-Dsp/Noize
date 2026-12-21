@@ -1,5 +1,8 @@
 # Changelog Noize
 
+## 1.1.1 (21/12/2026)
+- Façade : embases jack ramenées à la taille de celles des autres pédales doubles (Synthetika), la bande sombre entre le bord de la fenêtre et le boîtier redevient étroite ; inscriptions IN / OUT replacées.
+
 ## 1.1.0 (21/12/2026)
 - Corrections tirées de la comparaison Klone avec The Noise, mesurées sur les mêmes réglages.
 - Panic : nouvelle loi de tremblement, beaucoup plus présente entre 20 et 90 % (à moins de 10 % de The Noise sur toute la course).

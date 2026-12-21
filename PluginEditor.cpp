@@ -156,8 +156,8 @@ void NoizeEditor::drawPrint (Graphics& g)
     }
     g.fillPath (textPath (bold, "LATCH", { togglePos.x, togglePos.y - 52.0f }, 14.0f, 0.08f));
     g.fillPath (textPath (bold, "HOLD",  { togglePos.x, togglePos.y + 58.0f }, 14.0f, 0.08f));
-    g.fillPath (textPath (bold, "OUT", { 58.0f, jackY }, 13.0f, 0.06f));
-    g.fillPath (textPath (bold, "IN",  { frameW - 54.0f, jackY }, 13.0f, 0.06f));
+    g.fillPath (textPath (bold, "OUT", { 44.0f, jackY }, 13.0f, 0.06f));
+    g.fillPath (textPath (bold, "IN",  { frameW - 41.0f, jackY }, 13.0f, 0.06f));
 
     // NOIZE : lettres coupees en tranches decalees, ombre rouge
     struct Slice { float a, b, dx; };
