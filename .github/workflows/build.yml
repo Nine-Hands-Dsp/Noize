@@ -1,0 +1,74 @@
+name: Build Noize VST3 (Windows + macOS)
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: 'Mac de GitHub : macos-15 (Apple Silicon) ou macos-15-intel'
+        default: 'macos-15'
+
+jobs:
+  windows:
+    name: VST3 Windows x64
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build --config Release --parallel --target Noize_VST3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Noize-VST3-Windows
+          path: build/Noize_artefacts/Release/VST3/
+          if-no-files-found: error
+
+  macos:
+    name: VST3 macOS (universel)
+    runs-on: ${{ inputs.mac_runner || 'macos-15' }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -B build -G Xcode
+      - run: cmake --build build --config Release --parallel --target Noize_VST3 -- -quiet
+      - name: Signature ad hoc et archive
+        run: |
+          cd build/Noize_artefacts/Release/VST3
+          codesign --force --deep --sign - Noize.vst3
+          lipo -info Noize.vst3/Contents/MacOS/Noize
+          printf 'Copier Noize.vst3 dans ~/Library/Audio/Plug-Ins/VST3/ puis, une seule fois dans le Terminal :\n  xattr -cr ~/Library/Audio/Plug-Ins/VST3/Noize.vst3\n' > "INSTALLATION macOS.txt"
+          zip -r -q -y Noize-VST3-macOS.zip Noize.vst3 "INSTALLATION macOS.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Noize-VST3-macOS
+          path: build/Noize_artefacts/Release/VST3/Noize-VST3-macOS.zip
+          if-no-files-found: error
+
+  # Windows est publie sans attendre le Mac ; release-mac ajoute ensuite l'archive macOS a la meme Release.
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [windows]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: Noize-VST3-Windows, path: dist }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          TAG="v$(sed -n 's/^project([A-Za-z0-9_]* VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          (cd dist && zip -r -q "$GITHUB_WORKSPACE/Noize-VST3-Windows.zip" Noize.vst3)
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" Noize-VST3-Windows.zip --clobber
+          else gh release create "$TAG" Noize-VST3-Windows.zip --target "$GITHUB_SHA" --latest --title "Noize $TAG" --notes "Copier Noize.vst3 dans C:\\Program Files\\Common Files\\VST3 (Windows) ou ~/Library/Audio/Plug-Ins/VST3 (macOS)."; fi
+
+  release-mac:
+    if: github.ref == 'refs/heads/main'
+    needs: [release, macos]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: Noize-VST3-macOS, path: dist }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          TAG="v$(sed -n 's/^project([A-Za-z0-9_]* VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          gh release upload "$TAG" dist/Noize-VST3-macOS.zip --clobber

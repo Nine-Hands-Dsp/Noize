@@ -1,0 +1,413 @@
+#include "PluginEditor.h"
+#include "BinaryData.h"
+#include "TitlePath.h"
+#include "NineHandsUserPresets.h"
+using namespace juce;
+
+namespace
+{
+    const Colour ink (0xff131315), acid (0xffd6e61f), red (0xffff2a22), ringCore (0xffffc8b8), menuAccent (0xffd6e61f);
+    Image png (const void* d, int n) { return ImageCache::getFromMemory (d, n); }
+    Rectangle<float> around (Point<float> c, float s) { return Rectangle<float> (s, s).withCentre (c); }
+
+    Path textPath (const Typeface::Ptr& face, const String& s, Point<float> c, float em, float track)
+    {
+        const Font f (FontOptions (face).withPointHeight (em));
+        const float tr = track * em;
+        float x = 0; GlyphArrangement ga;
+        for (int i = 0; i < s.length(); ++i)
+        {
+            const auto ch = String::charToString (s[i]);
+            ga.addLineOfText (f, ch, x, 0.0f);
+            x += GlyphArrangement::getStringWidth (f, ch) + tr;
+        }
+        Path p, cap; ga.createPath (p);
+        GlyphArrangement h; h.addLineOfText (f, "H", 0, 0); h.createPath (cap);        // centrage vertical sur la hauteur des capitales
+        p.applyTransform (AffineTransform::translation (c.x - (x - tr) * 0.5f, c.y - cap.getBounds().getCentreY()));
+        return p;
+    }
+}
+
+//==============================================================================
+NoizeEditor::NoizeEditor (NoizeProcessor& p) : AudioProcessorEditor (p), proc (p)
+{
+    background = png (BinaryData::background_png, BinaryData::background_pngSize);
+    toggle     = png (BinaryData::toggle_strip_png, BinaryData::toggle_strip_pngSize);
+    reflet     = png (BinaryData::fs_refl_png, BinaryData::fs_refl_pngSize);
+    regular = Typeface::createSystemTypefaceFor (BinaryData::PoppinsRegular_ttf, BinaryData::PoppinsRegular_ttfSize);
+    medium  = Typeface::createSystemTypefaceFor (BinaryData::PoppinsMedium_ttf, BinaryData::PoppinsMedium_ttfSize);
+    bold    = Typeface::createSystemTypefaceFor (BinaryData::PoppinsBold_ttf, BinaryData::PoppinsBold_ttfSize);
+    menuLnf.f = { regular, medium, bold };
+    if (auto x = XmlDocument::parse (String::fromUTF8 (BinaryData::NineHandsLogoWhite_svg, BinaryData::NineHandsLogoWhite_svgSize))) logo = Drawable::createFromSVG (*x);
+
+    const nh::Knob::Layers l { png (BinaryData::knob_couronne_png, BinaryData::knob_couronne_pngSize), png (BinaryData::knob_centre_png, BinaryData::knob_centre_pngSize),
+                               png (BinaryData::knob_indicateur_png, BinaryData::knob_indicateur_pngSize), png (BinaryData::knob_reflet_png, BinaryData::knob_reflet_pngSize) };
+    for (int i = 0; i < NoizeProcessor::numKnobs; ++i)
+    {
+        knobs[i] = std::make_unique<nh::Knob> (*proc.apvts.getParameter (NoizeProcessor::id (i)), l);
+        knobs[i]->onRightClick = [this, i] (const MouseEvent&) { showContextMenu (i); };
+        knobs[i]->setTitle (NoizeProcessor::label (i));
+        addAndMakeVisible (*knobs[i]);
+    }
+    for (int i = 0; i < NoizeProcessor::numParams; ++i) last[i] = proc.plain (i);
+    glowPc = NineHandsGlow::percent ("Noize");
+    shownMode = proc.isLatch() ? 1 : 0; serial = proc.presetSerial.load();
+    const int oct = proc.octaveNow();
+    ring[0] = oct == 1 ? 1.0f : 0.0f; ring[1] = oct == 2 ? 1.0f : 0.0f;
+
+    const double ar = (double) layout::frameW / layout::frameH;
+    const int w0 = roundToInt (defaultH * ar), w1 = roundToInt (maxH * ar);
+    setResizable (true, true);
+    setResizeLimits (w0, defaultH, w1, maxH);
+    getConstrainer()->setFixedAspectRatio (ar);
+    hostLock.setLimits (w0, defaultH, w1, maxH);
+    setOpaque (true);
+    const int h = sizeHeight (NineHandsWindow::openIndex ("Noize", proc.uiSizeIdx.load(), numSizes));
+    setSize (roundToInt (h * ar), h);
+    rebuildCaches();
+    startTimerHz (30);
+}
+
+NoizeEditor::~NoizeEditor()
+{
+    PopupMenu::dismissAllActiveMenus();
+    stopTimer();
+    releaseFeet();
+}
+
+//============================================================================== anti-gel v2
+void NoizeEditor::useSoftwareRenderer()
+{
+    auto* peer = getPeer();
+    if (peer != lastPeer) { lastPeer = peer; repaint(); }
+   #if JUCE_WINDOWS
+    if (peer != nullptr)
+    {
+        const int sw = jmax (0, peer->getAvailableRenderingEngines().indexOf ("Software Renderer"));
+        if (peer->getCurrentRenderingEngine() != sw) peer->setCurrentRenderingEngine (sw);
+    }
+   #endif
+}
+void NoizeEditor::parentHierarchyChanged() { useSoftwareRenderer(); hostLock.track (*this); }
+void NoizeEditor::visibilityChanged()      { useSoftwareRenderer(); if (isShowing()) repaint(); }
+
+float NoizeEditor::physical() const
+{
+    if (forcedScale > 0) return forcedScale;
+    return jlimit (1.0f, 4.0f, seenScale > 0 ? seenScale : (float) Component::getApproximateScaleFactorForComponent (this));
+}
+void NoizeEditor::askRepaint (Rectangle<float> u)
+{
+    if (askedMs <= 0) askedMs = Time::getMillisecondCounterHiRes();
+    repaint (u.transformedBy (AffineTransform::scale (k())).getSmallestIntegerContainer().expanded (2));
+}
+void NoizeEditor::resized()
+{
+    for (int i = 0; i < NoizeProcessor::numKnobs; ++i)
+        knobs[i]->setBounds (around (layout::knobPos[i] * k(), 2.0f * layout::knobR (i) * layout::knobSprite * k()).toNearestInt());
+    resizeSettle = 4;
+}
+void NoizeEditor::setWindowHeight (int h)
+{
+    h = jlimit (defaultH, maxH, h);
+    setSize (roundToInt ((double) h * layout::frameW / layout::frameH), h);
+    hostLock.enforce();
+}
+
+void NoizeEditor::rebuildCaches()
+{
+    const float sc = physical(); const int w = getWidth(), h = getHeight();
+    if (w <= 0 || h <= 0 || (w == cacheW && h == cacheH && std::abs (sc - cacheScale) < 0.01f && bgCache.isValid())) return;
+    cacheW = w; cacheH = h; cacheScale = sc;
+    const int pw = roundToInt ((float) w * sc), ph = roundToInt ((float) h * sc);
+    const auto bg = nh::fitImage (background, pw, ph);
+    Image c (Image::RGB, pw, ph, false);
+    {
+        Graphics g (c);
+        g.fillAll (Colour (0xff17181a));                                    // derriere les jacks et les coins transparents
+        g.drawImageAt (bg, 0, 0);
+        g.addTransform (AffineTransform::scale ((float) pw / layout::frameW, (float) ph / layout::frameH));
+        drawPrint (g);
+    }
+    bgCache = c;
+    const int tp = roundToInt (layout::toggleS * k() * sc), fs = toggle.getWidth();
+    for (int i = 0; i < 3; ++i) toggleCache[i] = nh::fitImage (toggle.getClippedImage ({ 0, i * fs, fs, fs }).createCopy(), tp, tp);
+    const int rp = roundToInt (layout::footSprite * k() * sc);
+    refletCache = nh::fitImage (reflet, rp, rp);
+    repaint();
+}
+
+//============================================================================== serigraphie vectorielle (dans le cache)
+void NoizeEditor::drawPrint (Graphics& g)
+{
+    using namespace layout;
+    g.setColour (ink);
+    static const char* names[] { "PANIC", "CHAOS", "SPEED", "RISE", "INPUT", "GATE", "BLEND", "OUTPUT" };
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto c = knobPos[i]; const float r = knobR (i); const bool big = i < 4;
+        g.fillPath (textPath (bold, names[i], { c.x, c.y - r - (big ? 38.0f : 27.0f) }, big ? 27.0f : 17.0f, big ? 0.09f : 0.08f));
+        for (int t = 0; t <= 10; ++t)
+        {
+            const float a = degreesToRadians (-135.0f + 27.0f * (float) t), len = (big ? 9.0f : 6.0f) * (t % 5 == 0 ? 1.5f : 1.0f), r0 = r + 7.0f;
+            const Point<float> d (std::sin (a), -std::cos (a));
+            g.drawLine (Line<float> (c + d * r0, c + d * (r0 + len)), big ? 2.6f : 2.0f);
+        }
+    }
+    g.fillPath (textPath (bold, "LATCH", { togglePos.x, togglePos.y - 52.0f }, 14.0f, 0.08f));
+    g.fillPath (textPath (bold, "HOLD",  { togglePos.x, togglePos.y + 58.0f }, 14.0f, 0.08f));
+    g.fillPath (textPath (bold, "OUT", { 42.0f, jackY }, 13.0f, 0.06f));
+    g.fillPath (textPath (bold, "IN",  { frameW - 40.0f, jackY }, 13.0f, 0.06f));
+
+    // NOIZE : lettres coupees en tranches decalees, ombre rouge
+    struct Slice { float a, b, dx; };
+    static const Slice sl[] { { 0, .20f, 0 }, { .20f, .265f, 13 }, { .265f, .50f, -2 }, { .50f, .545f, -24 }, { .545f, .74f, 2 }, { .74f, .80f, 17 }, { .80f, 1, 0 } };
+    const auto title = Drawable::parseSVGPath (kTitlePath);
+    const float h = titleEm * 0.92f, top = titlePos.y - h * 0.5f;
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto& s : sl)
+        {
+            Graphics::ScopedSaveState ss (g);
+            Path clip; clip.addRectangle (0.0f, top + s.a * h, frameW, (s.b - s.a) * h + 0.15f);
+            g.reduceClipRegion (clip);
+            g.setColour (pass == 0 ? red : acid);
+            g.fillPath (title, AffineTransform::scale (titleEm * 0.001f).translated (titlePos.x + s.dx + (pass == 0 ? (s.dx > 0 ? 3.0f : -3.0f) : 0.0f), titlePos.y));
+        }
+    g.setColour (acid);
+    g.fillPath (textPath (medium, "CHAOTIC OCTAVE SHIFTER", { cx, 766.0f }, 14.5f, 0.20f));
+    g.fillPath (textPath (bold, "+1 OCTAVE", { footPos[0].x, footPos[0].y + 90.0f }, 16.0f, 0.10f));
+    g.fillPath (textPath (bold, "+2 OCTAVE", { footPos[1].x, footPos[1].y + 90.0f }, 16.0f, 0.10f));
+    if (logo != nullptr) logo->drawWithin (g, Rectangle<float> (logoW, 40.0f).withCentre (logoPos), RectanglePlacement::centred, 1.0f);
+}
+
+//============================================================================== dessin
+void NoizeEditor::paint (Graphics& g)
+{
+    seenScale = g.getInternalContext().getPhysicalPixelScaleFactor();       // lecture seule : le timer reconstruit
+    lastPaintMs = Time::getMillisecondCounterHiRes(); askedMs = 0;
+    g.fillAll (Colour (0xff17181a));
+    g.setOpacity (1.0f);
+    g.drawImage (bgCache.isValid() ? bgCache : background, getLocalBounds().toFloat());
+    g.addTransform (AffineTransform::scale (k()));
+    const bool moving = lastPaintMs < toggleMidUntil;
+    g.setOpacity (1.0f);
+    g.drawImage (toggleCache[moving ? 1 : shownMode == 1 ? 0 : 2], around (layout::togglePos, layout::toggleS));
+    for (int i = 0; i < 2; ++i) drawRing (g, i);
+    drawBar (g);
+}
+
+void NoizeEditor::drawRing (Graphics& g, int i)                             // halo d'Octopus, dans la gorge du footswitch
+{
+    using namespace layout;
+    const auto c = footPos[i]; const float lv = ring[i], glow = (float) glowPc * 0.01f;
+    if (lv > 0.003f)
+    {
+        { Graphics::ScopedSaveState ss (g); g.setOpacity (0.55f * lv * glow); g.drawImage (refletCache, around (c, footSprite)); }
+        Path p; p.addEllipse (around (c, ringR * 2.0f));
+        for (float w = 20.0f; w > 2.9f; w -= 1.5f) { g.setColour (red.withAlpha (0.075f * glow * lv)); g.strokePath (p, PathStrokeType (w * ringR / 33.2f)); }
+        g.setColour (red.withAlpha (0.85f * lv));     g.strokePath (p, PathStrokeType (ringW));
+        g.setColour (ringCore.withAlpha (0.9f * lv)); g.strokePath (p, PathStrokeType (ringW * 0.42f));
+    }
+    if (footDown == i) { g.setColour (Colours::black.withAlpha (0.25f)); g.fillEllipse (around (c, footR * 1.96f)); }
+}
+
+void NoizeEditor::drawBar (Graphics& g)                                     // pastille unique : preset, remplace par la ligne d'etat pendant les reglages
+{
+    Graphics::ScopedSaveState ss (g);
+    const auto r = layout::presetRect; const Colour w (0xffededed);
+    g.setFont (Font (FontOptions (medium).withHeight (layout::presetFont)));
+    if (statusAlpha > 0.0f)
+    {
+        g.setColour (w.withAlpha (statusAlpha));
+        g.drawFittedText (status, r.reduced (r.getHeight() * 0.5f, 0).toNearestInt(), Justification::centred, 1, 0.6f);
+        return;
+    }
+    auto arrow = [&] (float x, float s, bool hot) { Path p; const float y = r.getCentreY(); p.addTriangle (x + s * 5.5f, y, x - s * 4.5f, y - 5.5f, x - s * 4.5f, y + 5.5f); g.setColour (w.withAlpha (hot ? 1.0f : 0.6f)); g.fillPath (p); };
+    arrow (r.getX() + 20.0f, -1.0f, hover == Hit::prev); arrow (r.getRight() - 20.0f, 1.0f, hover == Hit::next);
+    g.setColour (w.withAlpha (hover == Hit::name ? 1.0f : 0.92f));
+    g.drawFittedText (proc.presetName(), r.reduced (layout::arrowW, 0).toNearestInt(), Justification::centred, 1, 0.7f);
+}
+
+void NoizeEditor::capture (float sc)
+{
+    forcedScale = sc; cacheW = 0; rebuildCaches();
+    for (auto& kn : knobs) kn->prepareForCapture (sc);
+    const int o = proc.octaveNow(); ring[0] = o == 1 ? 1.0f : 0.0f; ring[1] = o == 2 ? 1.0f : 0.0f;
+    shownMode = proc.isLatch() ? 1 : 0; toggleMidUntil = 0;
+}
+
+//============================================================================== timer
+void NoizeEditor::flash (const String& t, double s) { status = t; statusUntil = Time::getMillisecondCounterHiRes() + s * 1000.0; }
+
+void NoizeEditor::timerCallback()
+{
+    using Pr = NoizeProcessor;
+    const double now = Time::getMillisecondCounterHiRes();
+    if (getPeer() != lastPeer || now - rendererMs > 1000.0) { rendererMs = now; useSoftwareRenderer(); }
+    hostLock.track (*this);
+    if (resizeSettle > 0) { if (--resizeSettle == 0) rebuildCaches(); }
+    else if (now - scaleMs > 250.0) { scaleMs = now; if (std::abs (physical() - cacheScale) > 0.01f) rebuildCaches(); }
+    if (askedMs > 0 && isShowing() && now - askedMs > 1500.0 && lastPaintMs < askedMs) { askedMs = 0; lastPeer = nullptr; useSoftwareRenderer(); repaint(); }
+    if (now - glowMs > 3000.0) { glowMs = now; if (const int g = NineHandsGlow::percent ("Noize"); g != glowPc) { glowPc = g; repaint(); } }
+
+    // changement de preset : valeurs recopiees sans ligne d'etat ; sinon le dernier reglage bouge s'affiche
+    const int sn = proc.presetSerial.load(); const bool loaded = sn != serial; serial = sn;
+    if (loaded) statusUntil = 0;
+    for (int i = 0; i < Pr::numParams; ++i)
+    {
+        const float v = proc.plain (i);
+        if (std::abs (v - last[i]) < 1.0e-5f) continue;
+        last[i] = v;
+        if (loaded) continue;
+        if (i < Pr::numKnobs)
+        {
+            flash (String (Pr::label (i)) + "  " + proc.valueText (i));
+            const bool inFactory = i == Pr::pPanic || i == Pr::pChaos || i == Pr::pSpeed || i == Pr::pRise || i == Pr::pBlend;
+            if (inFactory || proc.currentPreset.load() >= 100) proc.edited = true;
+        }
+        else if (i == Pr::pMode)  flash (v > 0.5f ? "Latch : press to toggle" : "Hold : on while pressed");
+    }
+    if (const int lt = proc.learnTarget.load(); lt >= 0) flash (String (CharPointer_UTF8 ("MIDI LEARN  \xc2\xb7  ")) + Pr::label (lt), 0.25);
+    if (const int li = proc.lastLearned.exchange (-1); li >= 0) flash (String (Pr::label (li)) + " = CC " + String (proc.ccMap[li].load()));
+    statusAlpha = now < statusUntil ? 1.0f : jmax (0.0f, statusAlpha - 0.12f);
+    if (loaded) statusAlpha = 0.0f;
+
+    // lumieres : fondus bornes sur la cible (jamais d'oscillation a l'arrivee)
+    const int oct = proc.octaveNow();
+    for (int i = 0; i < 2; ++i) { const float t = oct == i + 1 ? 1.0f : 0.0f; ring[i] = t > ring[i] ? jmin (t, ring[i] + 0.45f) : jmax (t, ring[i] - 0.28f); }
+    const int mode = proc.isLatch() ? 1 : 0;
+    if (mode != shownMode) { shownMode = mode; toggleMidUntil = now + 55.0; }
+
+    // redessins limites a ce qui change
+    for (int i = 0; i < 2; ++i)
+        if (std::abs (ring[i] - drawnRing[i]) > 0.002f || footDown != drawnFoot) { drawnRing[i] = ring[i]; askRepaint (around (layout::footPos[i], layout::footSprite)); }
+    drawnFoot = footDown;
+    const bool moving = now < toggleMidUntil;
+    if (moving != drawnMoving || shownMode != drawnMode) { drawnMoving = moving; drawnMode = shownMode; askRepaint (around (layout::togglePos, layout::toggleS)); }
+    const auto name = proc.presetName();
+    if (std::abs (statusAlpha - drawnAlpha) > 0.002f || status != drawnStatus || name != drawnPreset || hover != drawnHover)
+    { drawnAlpha = statusAlpha; drawnStatus = status; drawnPreset = name; drawnHover = hover; askRepaint (layout::presetRect); }
+}
+
+//============================================================================== souris
+NoizeEditor::Hit NoizeEditor::hitAt (Point<float> p) const
+{
+    const auto u = p / k();
+    if (std::abs (u.x - layout::togglePos.x) < 46.0f && std::abs (u.y - layout::togglePos.y) < 66.0f) return Hit::toggle;
+    if (u.getDistanceFrom (layout::footPos[0]) < layout::footFlat * 0.58f) return Hit::foot1;
+    if (u.getDistanceFrom (layout::footPos[1]) < layout::footFlat * 0.58f) return Hit::foot2;
+    const auto r = layout::presetRect;
+    if (r.contains (u)) return u.x < r.getX() + layout::arrowW ? Hit::prev : u.x > r.getRight() - layout::arrowW ? Hit::next : Hit::name;
+    return Hit::none;
+}
+void NoizeEditor::mouseMove (const MouseEvent& e)
+{
+    hover = hitAt (e.position);
+    setMouseCursor (hover == Hit::none ? MouseCursor::NormalCursor : MouseCursor::PointingHandCursor);
+}
+void NoizeEditor::mouseExit (const MouseEvent&) { hover = Hit::none; }
+void NoizeEditor::mouseDown (const MouseEvent& e)
+{
+    const auto h = hitAt (e.position);
+    if (e.mods.isPopupMenu()) { showContextMenu (learnIndex (h)); return; }
+    switch (h)
+    {
+        case Hit::toggle: { const float y = e.position.y / k() - layout::togglePos.y;                 // moitie haute = LATCH, moitie basse = HOLD
+                            const bool latch = y < 0; if (latch != proc.isLatch()) { proc.setPlain (NoizeProcessor::pMode, latch ? 1.0f : 0.0f); if (! latch) for (int i : { (int) NoizeProcessor::pOct1, (int) NoizeProcessor::pOct2 }) if (proc.plain (i) > 0.5f) proc.setPlain (i, 0.0f); } break; }
+        case Hit::foot1: footDown = 0; proc.pressFoot (0, true); break;
+        case Hit::foot2: footDown = 1; proc.pressFoot (1, true); break;
+        case Hit::prev:  stepPreset (-1); break;
+        case Hit::next:  stepPreset (1); break;
+        case Hit::name:  showPresetMenu(); break;
+        case Hit::none:  break;
+    }
+}
+void NoizeEditor::releaseFeet() { if (footDown >= 0) { const int f = footDown; footDown = -1; proc.pressFoot (f, false); } }
+void NoizeEditor::mouseUp (const MouseEvent&) { releaseFeet(); }
+void NoizeEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
+{
+    if (hitAt (e.position) == Hit::toggle && std::abs (w.deltaY) > 0.0f && (w.deltaY > 0) != proc.isLatch()) proc.setPlain (NoizeProcessor::pMode, w.deltaY > 0 ? 1.0f : 0.0f);
+}
+
+//============================================================================== presets et menus
+void NoizeEditor::stepPreset (int d)
+{
+    const int n = proc.getNumPrograms(), c = proc.currentPreset.load();
+    proc.setCurrentProgram (c >= 100 ? (d > 0 ? 0 : n - 1) : (c + d + n) % n);
+    proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true));
+    statusUntil = 0; statusAlpha = 0;
+}
+void NoizeEditor::addPresetMenus (PopupMenu& m)
+{
+    const int c = proc.currentPreset.load();
+    PopupMenu f; for (int i = 0; i < proc.getNumPrograms(); ++i) NineHandsMenu::addItem (f, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), NineHandsMenu::icoDot, true, c == i);
+    m.addSubMenu ("Factory presets", f);
+    NineHandsUserPresets::addMenus (m, "Noize", 200, 300, c >= 100 ? c - 100 : -1);
+}
+void NoizeEditor::showPresetMenu()
+{
+    PopupMenu m; m.setLookAndFeel (&menuLnf);
+    NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, menuAccent, "Presets", proc.presetName());
+    const int c = proc.currentPreset.load();
+    for (int i = 0; i < proc.getNumPrograms(); ++i) NineHandsMenu::addItem (m, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), NineHandsMenu::icoDot, true, c == i);
+    m.addSeparator();
+    NineHandsUserPresets::addMenus (m, "Noize", 200, 300, c >= 100 ? c - 100 : -1);
+    const auto a = layout::presetRect.transformedBy (AffineTransform::scale (k())).getSmallestIntegerContainer();
+    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (a)), [s = Component::SafePointer<NoizeEditor> (this)] (int r) { if (s != nullptr) s->handleMenu (r); });
+}
+
+PopupMenu NoizeEditor::buildContextMenu (int li)
+{
+    using namespace NineHandsMenu; using Pr = NoizeProcessor;
+    PopupMenu m; m.setLookAndFeel (&menuLnf);
+    auto cc = [this] (int i) { const int c = proc.ccMap[i].load(); return c >= 0 ? "CC " + String (c) : String ("not assigned"); };
+    const int lt = proc.learnTarget.load();
+    if (li >= 0)
+    {
+        const String n = Pr::label (li);
+        addHeader (m, menuLnf.f, li < Pr::numKnobs ? icoKnob : icoSwitch, menuAccent, n, "MIDI: " + cc (li));
+        NineHandsMenu::addItem (m, 1000 + li, "MIDI Learn: " + n, icoMidi, true, lt == li);
+        NineHandsMenu::addItem (m, 1100 + li, "Clear MIDI: " + n, icoClear, proc.ccMap[li].load() >= 0);
+        NineHandsMenu::addItem (m, 1200, "Cancel MIDI learn", icoClear, lt >= 0);
+        return m;
+    }
+    addHeader (m, menuLnf.f, icoPedal, menuAccent, "Noize", "Chaotic octave shifter  v" + String (JucePlugin_VersionString));
+    addPresetMenus (m);
+    m.addSeparator();
+    PopupMenu midi; midi.addSectionHeader ("MIDI Learn");
+    for (int i = 0; i < Pr::numLearn; ++i) NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (Pr::label (i)) + "  (" + cc (i) + ")", i < Pr::numKnobs ? icoMidi : icoSwitch, true, lt == i);
+    midi.addSeparator();
+    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
+    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addSeparator();
+    NineHandsWindow::addMidiFootswitchMode (midi, proc.plain (Pr::pMidiFs) < 0.5f);
+    midi.addSeparator();
+    NineHandsWindow::addProgramChangeInfo (midi);
+    m.addSubMenu ("MIDI", midi);
+    m.addSeparator();
+    static const char* const names[numSizes] { "60 %", "75 %", "100 %" };
+    const int hs[numSizes] { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
+    m.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu ("Noize", numSizes, names, hs, getHeight()));
+    m.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (glowPc));
+    return m;
+}
+void NoizeEditor::showContextMenu (int li)
+{
+    buildContextMenu (li).showMenuAsync (PopupMenu::Options().withMousePosition(), [s = Component::SafePointer<NoizeEditor> (this)] (int r) { if (s != nullptr) s->handleMenu (r); });
+}
+void NoizeEditor::handleMenu (int r)
+{
+    using Pr = NoizeProcessor;
+    if (r <= 0) return;
+    int inst = proc.uiSizeIdx.load();
+    if (const int sz = NineHandsWindow::handleSize (r, "Noize", numSizes, inst); sz >= 0) { proc.uiSizeIdx = inst; setWindowHeight (sizeHeight (sz)); return; }
+    if (const int pc = NineHandsWindow::handleGlow (r, "Noize")) { glowPc = pc; flash ("Glow  " + String (pc) + " %"); repaint(); return; }
+    if (r >= 100 && r < 200) { proc.setCurrentProgram (r - 100); proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true)); }
+    else if (r > 200 && r < 300) proc.loadUser (r - 200);
+    else if (r > 300 && r < 400) { if (proc.saveUser (r - 300)) flash ("Saved  User " + String (r - 300)); }
+    else if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) proc.setPlain (Pr::pMidiFs, r == NineHandsWindow::idMomentary ? 1.0f : 0.0f);
+    else if (r >= 1000 && r < 1000 + Pr::numLearn) proc.learnTarget = proc.learnTarget.load() == r - 1000 ? -1 : r - 1000;
+    else if (r >= 1100 && r < 1100 + Pr::numLearn) { proc.ccMap[r - 1100] = -1; flash (String (Pr::label (r - 1100)) + "  MIDI cleared"); }
+    else if (r == 1200) proc.learnTarget = -1;
+    else if (r == 1201) { proc.learnTarget = -1; proc.clearMidi(); flash ("All MIDI cleared"); }
+}

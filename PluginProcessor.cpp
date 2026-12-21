@@ -1,0 +1,278 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "NineHandsUserPresets.h"
+using namespace juce;
+
+const std::vector<NoizePreset>& NoizeProcessor::factoryPresets()
+{
+    // les presets ne touchent ni aux gains, ni au gate, ni aux footswitchs
+    static const std::vector<NoizePreset> p {
+        //  nom                panic  chaos  speed  rise    blend
+        { "Alpha Panic",       0.50f, 0.50f, 0.50f,   0.7f, 1.00f },
+        { "Clean Octave",      0.00f, 0.00f, 0.00f,   0.0f, 1.00f },
+        { "Breakdown Stab",    0.35f, 0.60f, 0.35f,   0.0f, 1.00f },
+        { "Slow Siren",        0.20f, 0.25f, 0.30f, 700.0f, 1.00f },
+        { "Horror Swell",      0.55f, 0.75f, 0.60f, 1500.f, 1.00f },
+        { "Broken Radio",      0.70f, 0.20f, 0.90f,   5.0f, 1.00f },
+        { "Creepy Double",     0.15f, 0.20f, 0.15f,  20.0f, 0.50f },
+        { "Ghost Layer",       0.25f, 0.35f, 0.40f, 120.0f, 0.18f },
+        { "Metal Tube",        0.05f, 0.10f, 1.00f,   0.0f, 1.00f },
+        { "Full Meltdown",     1.00f, 1.00f, 0.85f,  60.0f, 1.00f } };
+    return p;
+}
+
+const char* NoizeProcessor::id (int i)
+{
+    static const char* s[] = { "panic", "chaos", "speed", "rise", "input", "gate", "blend", "output", "mode", "oct1", "oct2", "midiFs" };
+    return s[jlimit (0, (int) numParams - 1, i)];
+}
+const char* NoizeProcessor::label (int i)
+{
+    static const char* s[] = { "Panic", "Chaos", "Speed", "Rise", "Input", "Gate", "Blend", "Output", "Hold / Latch", "+1 Octave", "+2 Octave", "MIDI Footswitch" };
+    return s[jlimit (0, (int) numParams - 1, i)];
+}
+
+AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
+{
+    std::vector<std::unique_ptr<RangedAudioParameter>> p;
+    auto flt = [&p] (int i, NormalisableRange<float> r, float def, std::function<String (float, int)> f, std::function<float (const String&)> back)
+    {
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id (i), 1 }, label (i), r, def,
+                                                            AudioParameterFloatAttributes().withStringFromValueFunction (f).withValueFromStringFunction (back)));
+    };
+    auto pc  = [] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; };
+    auto unpc = [] (const String& s) { return s.getFloatValue() * 0.01f; };
+    auto db  = [] (float v, int) { return (v > 0.04f ? "+" : "") + String (v, 1) + " dB"; };
+    auto num = [] (const String& s) { return s.getFloatValue(); };
+    const NormalisableRange<float> unit (0.0f, 1.0f);
+    flt (pPanic, unit, 0.5f, pc, unpc);
+    flt (pChaos, unit, 0.5f, pc, unpc);
+    flt (pSpeed, unit, 0.5f, pc, unpc);
+    NormalisableRange<float> rise (0.0f, 1500.0f); rise.setSkewForCentre (150.0f);
+    flt (pRise, rise, 0.7f, [] (float v, int) { return v >= 1000.0f ? String (v * 0.001f, 2) + " s" : String (v, v < 10.0f ? 1 : 0) + " ms"; },
+         [] (const String& s) { return s.containsIgnoreCase ("ms") ? s.getFloatValue() : (s.containsIgnoreCase ("s") ? s.getFloatValue() * 1000.0f : s.getFloatValue()); });
+    flt (pInput, { -24.0f, 24.0f }, 0.0f, db, num);
+    flt (pGate, { -90.0f, 0.0f }, -90.0f, [] (float v, int) { return v <= -89.5f ? String ("OFF") : String (roundToInt (v)) + " dB"; },
+         [] (const String& s) { return s.containsIgnoreCase ("off") ? -90.0f : s.getFloatValue(); });
+    flt (pBlend, unit, 1.0f, pc, unpc);
+    flt (pOutput, { -24.0f, 24.0f }, 0.0f, db, num);
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pMode), 1 }, label (pMode), StringArray { "Hold", "Latch" }, 0));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pOct1), 1 }, label (pOct1), false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pOct2), 1 }, label (pOct2), false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pMidiFs), 1 }, label (pMidiFs), StringArray { "Latching (127 / 0)", "Momentary (toggle)" }, 0));
+    return { p.begin(), p.end() };
+}
+
+NoizeProcessor::NoizeProcessor()
+    : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true).withOutput ("Output", AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "NOIZE", createLayout())
+{
+    for (int i = 0; i < numParams; ++i) { raw[i] = apvts.getRawParameterValue (id (i)); prm[i] = apvts.getParameter (id (i)); pending[i] = 0.0f; pendingSet[i] = false; }
+    clearMidi();
+    startTimerHz (60);
+}
+
+bool NoizeProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
+    const auto mono = AudioChannelSet::mono(), st = AudioChannelSet::stereo();
+    return (out == st && (in == st || in == mono)) || (out == mono && in == mono);
+}
+
+void NoizeProcessor::prepareToPlay (double rate, int)
+{
+    sr = rate;
+    engine.prepare (sr, (uint32_t) Random::getSystemRandom().nextInt (1 << 20) + 1u);
+    for (auto& r : ramps) { r.active = false; r.left = 0; }
+    setLatencySamples (0);
+}
+
+//============================================================================== thread audio -> thread de messages
+void NoizeProcessor::queue (int i, float v)
+{
+    pending[i].store (v, std::memory_order_relaxed);
+    pendingSet[i].store (true, std::memory_order_release);
+}
+void NoizeProcessor::timerCallback()
+{
+    for (int i = 0; i < numParams; ++i)
+        if (pendingSet[i].load (std::memory_order_acquire))
+        {
+            const float v = pending[i].load (std::memory_order_relaxed);
+            prm[i]->setValueNotifyingHost (prm[i]->convertTo0to1 (v));
+            // la file ne se vide qu'apres l'ecriture : le son ne revient jamais a l'ancienne valeur ; une valeur arrivee entre-temps reste en file
+            if (pending[i].load (std::memory_order_relaxed) == v) pendingSet[i].store (false, std::memory_order_release);
+        }
+    if (const int p = pendingProgram.exchange (-1); p >= 0) setCurrentProgram (p);
+}
+
+//============================================================================== MIDI
+void NoizeProcessor::footFromMidi (int which, int v)
+{
+    const int me = which == 0 ? pOct1 : pOct2, other = which == 0 ? pOct2 : pOct1;
+    const bool down = v >= 64, was = prevCC[which] >= 64;
+    prevCC[which] = v;
+    if (live (pMode) < 0.5f || live (pMidiFs) < 0.5f)                      // HOLD, ou pedalier a accrochage : 127 = allume, 0 = eteint
+    {
+        if (down != (live (me) > 0.5f)) queue (me, down ? 1.0f : 0.0f);
+        if (down && live (pMode) > 0.5f && live (other) > 0.5f) queue (other, 0.0f);
+    }
+    else if (down && ! was)                                                // LATCH + pedalier momentane : chaque appui bascule
+    {
+        const bool on = live (me) < 0.5f;
+        queue (me, on ? 1.0f : 0.0f);
+        if (on && live (other) > 0.5f) queue (other, 0.0f);
+    }
+}
+
+void NoizeProcessor::handleEvent (const MidiMessage& m)
+{
+    if (m.isProgramChange()) { if (m.getProgramChangeNumber() < (int) factoryPresets().size()) pendingProgram = m.getProgramChangeNumber(); return; }
+    if (! m.isController()) return;
+    const int cc = m.getControllerNumber(), v = m.getControllerValue();
+    if (const int lt = learnTarget.load(); lt >= 0 && lt < numLearn && cc < 120)
+    {
+        for (auto& c : ccMap) if (c.load() == cc) c = -1;
+        ccMap[lt] = cc;
+        if (lt < numKnobs) ramps[lt] = {};
+        if (lt == pOct1) prevCC[0] = v;
+        if (lt == pOct2) prevCC[1] = v;
+        learnTarget = -1; lastLearned = lt;
+        return;
+    }
+    auto knob = [&] (int k, float x)
+    {
+        auto& r = ramps[k];
+        r.lo = jmin (r.lo, x); r.hi = jmax (r.hi, x);
+        if (r.hi - r.lo > 0.4f) x = (x - r.lo) / (r.hi - r.lo);            // 0 et 100 % exacts meme si la pedale n'envoie que 2-116
+        x = jlimit (0.0f, 1.0f, (x - 0.02f) / 0.96f);
+        if (! r.active) r.value = prm[k]->convertTo0to1 (live (k));
+        r.left = (int) jlimit (0.002 * sr, 0.040 * sr, (double) (clock - r.last));
+        r.last = clock; r.target = x; r.step = (x - r.value) / (float) r.left; r.active = true;
+        queue (k, prm[k]->convertFrom0to1 (x));
+    };
+    for (int j = 0; j < numLearn; ++j)
+        if (ccMap[j].load (std::memory_order_relaxed) == cc)
+        {
+            if (j < numKnobs)      { ramps[j].msb = v; knob (j, (float) v / 127.0f); }
+            else if (j == pMode)   { queue (pMode, v >= 64 ? 1.0f : 0.0f); }
+            else                   footFromMidi (j - pOct1, v);
+            return;
+        }
+    for (int k = 0; k < numKnobs; ++k)                                      // CC 14 bits : CC n + CC n+32
+        if (const int c = ccMap[k].load (std::memory_order_relaxed); c >= 0 && c < 32 && cc == c + 32 && ramps[k].msb >= 0)
+            { knob (k, (float) (ramps[k].msb * 128 + v) / 16383.0f); return; }
+}
+
+//==============================================================================
+void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
+{
+    ScopedNoDenormals nd;
+    const int n = buf.getNumSamples();
+    const int nOut = jmin (2, getTotalNumOutputChannels(), buf.getNumChannels());
+    if (getTotalNumInputChannels() == 1 && nOut == 2) buf.copyFrom (1, 0, buf, 0, 0, n);
+
+    auto render = [&] (int from, int len)
+    {
+        while (len > 0)
+        {
+            const int m = jmin (len, 64);                                   // rampes de la pedale d'expression suivies de pres
+            float v[numKnobs];
+            for (int k = 0; k < numKnobs; ++k)
+            {
+                auto& r = ramps[k];
+                if (r.active)
+                {
+                    const int adv = jmin (r.left, m);
+                    r.value += r.step * (float) adv; r.left -= adv;
+                    if (r.left <= 0) { r.value = r.target; r.active = false; }
+                    v[k] = prm[k]->convertFrom0to1 (jlimit (0.0f, 1.0f, r.value));
+                }
+                else v[k] = live (k);
+            }
+            noize::Params p;
+            p.panic = v[pPanic]; p.chaos = v[pChaos]; p.speed = v[pSpeed]; p.riseMs = v[pRise];
+            p.inputDb = v[pInput]; p.outputDb = v[pOutput]; p.gateDb = v[pGate]; p.blend = v[pBlend];
+            p.octave = live (pOct2) > 0.5f ? 2 : live (pOct1) > 0.5f ? 1 : 0;
+            float* io[2] { buf.getWritePointer (0, from), nOut > 1 ? buf.getWritePointer (1, from) : nullptr };
+            engine.process (io, nOut, m, p);
+            from += m; len -= m; clock += m;
+        }
+    };
+    int pos = 0;
+    for (const auto meta : midi)                                            // footswitchs MIDI a l'echantillon pres
+    {
+        const int at = jlimit (pos, n, meta.samplePosition);
+        render (pos, at - pos); pos = at;
+        if (meta.numBytes <= 3) handleEvent (meta.getMessage());
+    }
+    render (pos, n - pos);
+    midi.clear();
+}
+
+//============================================================================== commandes
+void NoizeProcessor::setPlain (int i, float v)
+{
+    prm[i]->beginChangeGesture(); prm[i]->setValueNotifyingHost (prm[i]->convertTo0to1 (v)); prm[i]->endChangeGesture();
+}
+String NoizeProcessor::valueText (int i) const { return prm[i]->getCurrentValueAsText(); }
+
+void NoizeProcessor::pressFoot (int which, bool down)
+{
+    const int me = which == 0 ? pOct1 : pOct2, other = which == 0 ? pOct2 : pOct1;
+    if (! isLatch()) { setPlain (me, down ? 1.0f : 0.0f); return; }
+    if (! down) return;
+    const bool on = plain (me) < 0.5f;
+    if (on && plain (other) > 0.5f) setPlain (other, 0.0f);
+    setPlain (me, on ? 1.0f : 0.0f);
+}
+
+//============================================================================== presets
+const String NoizeProcessor::getProgramName (int i) { return factoryPresets()[(size_t) jlimit (0, getNumPrograms() - 1, i)].name; }
+
+void NoizeProcessor::setCurrentProgram (int i)
+{
+    const auto& p = factoryPresets()[(size_t) jlimit (0, getNumPrograms() - 1, i)];
+    setPlain (pPanic, p.panic); setPlain (pChaos, p.chaos); setPlain (pSpeed, p.speed); setPlain (pRise, p.rise); setPlain (pBlend, p.blend);
+    currentPreset = jlimit (0, getNumPrograms() - 1, i); edited = false; ++presetSerial;
+}
+bool NoizeProcessor::saveUser (int s)
+{
+    if (! NineHandsUserPresets::save (*this, "Noize", s, notInPresets())) return false;
+    currentPreset = 100 + s; edited = false; ++presetSerial; return true;
+}
+bool NoizeProcessor::loadUser (int s)
+{
+    if (! NineHandsUserPresets::load (*this, "Noize", s)) return false;
+    currentPreset = 100 + s; edited = false; ++presetSerial; return true;
+}
+String NoizeProcessor::presetName() const
+{
+    const int c = currentPreset.load();
+    return (c >= 100 ? "User " + String (c - 100) : String (factoryPresets()[(size_t) jlimit (0, (int) factoryPresets().size() - 1, c)].name)) + (edited.load() ? " *" : "");
+}
+
+//============================================================================== etat
+void NoizeProcessor::getStateInformation (MemoryBlock& dest)
+{
+    auto st = apvts.copyState();
+    st.setProperty ("preset", currentPreset.load(), nullptr);
+    st.setProperty ("edited", edited.load(), nullptr);
+    for (int i = 0; i < numLearn; ++i) st.setProperty (String ("cc_") + id (i), ccMap[i].load(), nullptr);
+    if (auto x = st.createXml()) copyXmlToBinary (*x, dest);
+}
+void NoizeProcessor::setStateInformation (const void* data, int size)
+{
+    auto x = getXmlFromBinary (data, size);
+    if (x == nullptr || ! x->hasTagName (apvts.state.getType())) return;
+    auto st = ValueTree::fromXml (*x);
+    currentPreset = jlimit (0, 100 + NineHandsUserPresets::numSlots, (int) st.getProperty ("preset", 0));
+    edited = (bool) st.getProperty ("edited", false);
+    for (int i = 0; i < numLearn; ++i) ccMap[i] = jlimit (-1, 127, (int) st.getProperty (String ("cc_") + id (i), -1));
+    apvts.replaceState (st);
+    if (! isLatch()) for (int i : { (int) pOct1, (int) pOct2 }) if (plain (i) > 0.5f) prm[i]->setValueNotifyingHost (0.0f);   // HOLD : jamais d'octave restee enfoncee
+    ++presetSerial;
+}
+
+AudioProcessorEditor* NoizeProcessor::createEditor() { return new NoizeEditor (*this); }
+AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new NoizeProcessor(); }
