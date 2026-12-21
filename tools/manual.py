@@ -37,7 +37,7 @@ def cover(c, doc):
     lg = ImageReader(os.path.join(FD, 'nine_hands_logo_blanc.png')); lw, lh = lg.getSize(); c.drawImage(lg, (W - 38 * mm) / 2, 22 * mm, 38 * mm, 38 * mm * lh / lw, mask='auto'); c.setFillColor(ACC); c.rect(0, 0, W, 3 * mm, fill=1, stroke=0)
 def page(c, doc):
     c.setFillColor(ACC); c.rect(0, A4[1] - 3 * mm, A4[0], 3 * mm, fill=1, stroke=0); c.setFont('Pop', 8); c.setFillColor(GREY); c.drawString(18 * mm, 10 * mm, f'Noize v{V}  ·  NINE HANDS | DSP'); c.drawRightString(A4[0] - 18 * mm, 10 * mm, str(doc.page - 1))
-S = {n: ParagraphStyle(n, **kw) for n, kw in dict(h1=dict(fontName='PopB', fontSize=19, leading=24, textColor=ACCD, spaceBefore=8, spaceAfter=6, keepWithNext=1), h2=dict(fontName='PopM', fontSize=12.5, leading=17, textColor=DARK, spaceBefore=8, spaceAfter=3, keepWithNext=1),
+S = {n: ParagraphStyle(n, **kw) for n, kw in dict(h1=dict(fontName='PopB', fontSize=19, leading=24, textColor=ACCD, spaceBefore=5, spaceAfter=5, keepWithNext=1), h2=dict(fontName='PopM', fontSize=12.5, leading=17, textColor=DARK, spaceBefore=8, spaceAfter=3, keepWithNext=1),
      p=dict(fontName='Pop', fontSize=9.6, leading=14.2, textColor=DARK, spaceAfter=5), c=dict(fontName='Pop', fontSize=8.6, leading=11.8, textColor=DARK), cb=dict(fontName='PopM', fontSize=8.6, leading=11.8, textColor=DARK)).items()}
 P = lambda t, s='p': Paragraph(t, S[s]); B = lambda L: [P('•&nbsp;&nbsp;' + t) for t in L]
 def T(rows, w):
