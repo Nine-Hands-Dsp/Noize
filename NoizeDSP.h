@@ -33,11 +33,16 @@ struct Tune
 {
     double halfWindowMs = 23.958;                     // ecart entre les deux tetes (41,74 Hz a +1, 125,2 Hz a +2)
     double chaosMax = 218.0, chaosPow = 1.10;         // cents : part tenue
+    double panicHeadExp = 0.0;                       // part propre a chaque tete : x (rapport / 2)^exp
+    double chaosBias2 = 12.0;                         // decalage moyen (cents) de CHAOS a +2 octaves
+    double chaos2 = 0.93, kick2 = 0.8;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
     double kickRatio = 6.0, kickTauMs = 10.4;          // part qui retombe (x part tenue)
     double panicMs = 1.8, panicPow = 1.5, panicHz = 398.0, panicSplit = 0.35;   // amplitude (ms), tirages par seconde, part propre a chaque tete
     double aa = 0.46;
-    double fbMs = 3.0, fbMax = 0.88, fbPow = 2.0, fbAp = -0.2;  // fbAp : coefficient passe-tout de la boucle
-    double fbTrimDb = -1.5;                           // baisse de niveau de SPEED dans son dernier tiers
+    double fbMs = 3.0, fbMax = 0.90, fbPow = 2.5, fbAp = -0.2;  // fbAp : coefficient passe-tout de la boucle
+    double panicPost = 1.0;                          // 1 : partie commune de PANIC apres SPEED
+    double fbPre = 0.0;                              // 1 : boucle SPEED avant la transposition
+    double fbTrimDb = -1.8, fbTrimFrom = 0.8;                           // baisse de niveau de SPEED en haut de course
     double extraMs = 3.0;                             // retard minimal de lecture (latence de l'octave mesuree : 11,6 ms)
     double restDb = 0.58;                             // gain au repos (effet coupe)
     double gateEnvMs = 15.0, gateHoldMs = 30.0, gateRelMs = 15.0, gateFloorDb = -108.0;
@@ -93,7 +98,22 @@ public:
     }
     // anti-repliement : l'aigu qui depasserait la limite une fois transpose est retire avant la lecture
     void setCutoff (double ratio) { const double f = std::min (0.45 * fs, 0.5 * tune.aa * fs * std::pow (2.0 / ratio, 0.6)); aa[0].lowpass (fs, f, 0.5412); aa[1].lowpass (fs, f, 1.3066); }
-    void write (float x) { buf[(size_t) (w & (size - 1))] = (float) aa[1].tick (aa[0].tick (x)); ++w; }
+    void write (float x)
+    {
+        if (tune.fbPre > 0.5) x = loop (x, gPre);            // SPEED avant la transposition
+        buf[(size_t) (w & (size - 1))] = (float) aa[1].tick (aa[0].tick (x)); ++w;
+    }
+    float gPre = 0.0f; float post[256] {}; int64_t pw = 0;
+    // SPEED : reinjection courte en phase inversee, boucle passe-tout (Schroeder)
+    float loop (float in, float g)
+    {
+        const float d = fb[(size_t) fbPos], c = (float) tune.fbAp;
+        const float y = (in - g * (1.0f - c * c) * d) / (1.0f - g * c);
+        const float v = y + c * d;
+        fb[(size_t) fbPos] = std::abs (v) < 1.0e-20f ? 0.0f : v;
+        if (++fbPos >= fbLen) fbPos = 0;
+        return y;
+    }
 
     // ratio : transposition de base (1..4) ; panicS : tremblement en echantillons ; chaosC : cents ; g : reinjection
     float tick (double ratio, double panicS, double chaosC, float g)
@@ -109,7 +129,8 @@ public:
         {
             auto& h = head[k];
             if (draw) { h.j0 = h.j1; h.j1 = rnd(); }
-            const double jit = panicS * (1.0 + (1.0 - sp) * shared + sp * (h.j0 + (h.j1 - h.j0) * sm));
+            const double jit = tune.panicPost > 0.5 ? panicS * sp * std::pow (0.5 * ratio, tune.panicHeadExp) * (1.0 + h.j0 + (h.j1 - h.j0) * sm)
+                                                   : panicS * (1.0 + (1.0 - sp) * shared + sp * (h.j0 + (h.j1 - h.j0) * sm));
             double p = phase + 0.5 * k; if (p >= 1.0) p -= 1.0;
             if (p < h.lastP - 0.25) launch (h, chaosC, p, ratio);      // la tete repart
             h.lastP = p;
@@ -118,13 +139,15 @@ public:
             h.delay = std::min ((double) size - 8.0, std::max (3.0, h.delay + 1.0 - r));
             out += read (h.delay + jit) * std::sin (kPi * p);
         }
-        // SPEED : reinjection courte en phase inversee
-        const float d = fb[(size_t) fbPos], c = (float) tune.fbAp;              // boucle passe-tout (Schroeder)
-        // passe-tout : z = d - c * (entree + c * d)... resolu sans retard nul grace a la boucle fermee
-        const float y = ((float) out - g * (1.0f - c * c) * d) / (1.0f - g * c);
-        const float v = y + c * d;
-        fb[(size_t) fbPos] = std::abs (v) < 1.0e-20f ? 0.0f : v;
-        if (++fbPos >= fbLen) fbPos = 0;
+        float y = (float) out;
+        if (tune.fbPre > 0.5) gPre = g; else y = loop (y, g);
+        if (tune.panicPost > 0.5)
+        {   // partie commune du tremblement de PANIC, appliquee apres la boucle de SPEED
+            post[(size_t) (pw & 255)] = y; ++pw;
+            const double dd = 2.0 + panicS * (1.0 - sp) * (1.0 + shared) * 0.5, i0 = std::floor (dd); const double fr = dd - i0;
+            const float a = post[(size_t) ((pw - 1 - (int64_t) i0) & 255)], b = post[(size_t) ((pw - 2 - (int64_t) i0) & 255)];
+            y = (float) (a + (b - a) * fr);
+        }
         return y;
     }
 
@@ -135,8 +158,9 @@ private:
 
     void launch (Head& h, double chaosC, double p, double ratio)
     {
-        h.chaos = chaosC * rnd();
-        h.kick = chaosC * tune.kickRatio * 0.5 * (rnd() + rnd()) * (2.0 * 0.6931471805599453 / 1200.0);   // deplacement du retard, independant de l'octave
+        const double o2 = std::clamp ((ratio - 2.0) / 2.0, 0.0, 1.0);           // 0 a +1 octave, 1 a +2 octaves
+        h.chaos = chaosC * (1.0 + (tune.chaos2 - 1.0) * o2) * rnd() - tune.chaosBias2 * o2 * std::min (1.0, chaosC / 15.0);   // a +2, CHAOS tire un peu vers le grave (mesure)
+        h.kick = chaosC * tune.kickRatio * (1.0 + (tune.kick2 - 1.0) * o2) * 0.5 * (rnd() + rnd()) * (2.0 * 0.6931471805599453 / 1200.0);   // deplacement du retard
         h.lastP = p;
         // retard de depart : fenetre nominale, allongee juste ce qu'il faut pour que la tete ne rattrape jamais l'ecriture
         const double life = window * (1.0 - p) / std::max (0.02, ratio - 1.0);      // en echantillons
@@ -211,7 +235,7 @@ public:
                 panicS = tune.panicMs * 0.001 * fs * std::pow ((double) pa, tune.panicPow);
                 chaosC = tune.chaosMax * std::pow ((double) chs, tune.chaosPow);
                 fbG = (float) (tune.fbMax * std::pow ((double) sp, tune.fbPow));
-                { const double u = std::max (0.0, ((double) sp - 0.65) / 0.35); fbTrim = dbToGain ((float) (tune.fbTrimDb * u * u)); }
+                { const double u = std::max (0.0, ((double) sp - tune.fbTrimFrom) / (1.0 - tune.fbTrimFrom)); fbTrim = dbToGain ((float) (tune.fbTrimDb * u * u)); }
                 wetG = bl; dryG = 1.0f - bl;                      // melange lineaire
             }
             // gate commun aux deux voies

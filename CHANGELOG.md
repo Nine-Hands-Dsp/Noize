@@ -1,5 +1,13 @@
 # Changelog Noize
 
+## 1.3.0 (22/12/2026)
+- Corrections tirées de la comparaison Klone du 22/12 (Noize 1.2.0 et The Noise aux mêmes positions, Panic et Chaos mesurés à +2 octaves).
+- Panic : la partie commune du tremblement agit maintenant après la boucle de Speed. Les résonances de Speed ne tirent plus vers le grave la hauteur qui tremble (jusqu'à −36 cents avec Speed et Panic hauts).
+- Panic : même instabilité à +1 et à +2 octaves, comme The Noise (à +2, l'écart moyen passe de 22 à 13 cents).
+- Chaos à +2 octaves : un peu moins large et légèrement tiré vers le grave, comme The Noise (instabilité à 5 cents de l'original au lieu de 12, hauteur à 6 cents au lieu de 13).
+- Speed : résonance plus discrète au milieu de la course et plus forte tout en haut (0,90 · x^2,5), baisse de niveau limitée aux 20 derniers pour cent.
+- Réglages au hasard de Klone : hauteur à 15 cents de The Noise au lieu de 18, instabilité à 11 cents au lieu de 17, niveau à 1,0 dB au lieu de 1,2.
+
 ## 1.2.0 (21/12/2026)
 - Panic : le tremblement est maintenant en partie propre à chacune des deux têtes de lecture (35 %), comme sur The Noise : en montant Panic, le niveau remonte d'environ 2 dB et la modulation d'amplitude baisse, au lieu de l'inverse.
 - Panic : nouvelle loi (1,8 ms · x^1,5), recalée sur les 180 mesures de Klone faites aux mêmes positions sur les deux pédales : instabilité à 10 cents de The Noise en moyenne (25 en 1.0.0), niveau à 0,3 dB (1,0 dB).
