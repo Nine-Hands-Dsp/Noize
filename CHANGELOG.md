@@ -1,5 +1,11 @@
 # Changelog Noize
 
+## 1.3.0 (22/12/2026)
+- Panic : la partie commune du tremblement agit maintenant après la boucle de Speed. Les résonances de Speed ne tirent plus vers le grave la hauteur qui tremble (jusqu'à −36 cents avec Speed et Panic hauts).
+- Panic : même instabilité à +1 et à +2 octaves.
+- Chaos à +2 octaves : un peu moins large et légèrement tiré vers le grave.
+- Speed : résonance plus discrète au milieu de la course et plus forte tout en haut (0,90 · x^2,5), baisse de niveau limitée aux 20 derniers pour cent.
+
 ## 1.2.0 (21/12/2026)
 - Panic : le tremblement est en partie propre à chacune des deux têtes de lecture ; en montant Panic, le niveau remonte d'environ 2 dB et la modulation d'amplitude baisse.
 - Panic : nouvelle loi de tremblement, plus juste sur toute la course.
