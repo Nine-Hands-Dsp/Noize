@@ -1,5 +1,8 @@
 # Changelog Noize
 
+## 1.1.1 (21/12/2026)
+- Façade : embases jack ramenées à la taille de celles des autres pédales doubles (Synthetika), la bande sombre entre le bord de la fenêtre et le boîtier redevient étroite ; inscriptions IN / OUT replacées.
+
 ## 1.1.0 (21/12/2026)
 - Panic : nouvelle loi de tremblement, beaucoup plus présente entre 20 et 90 %.
 - Gate : nouveau seuil (de −93 à −1,5 dB), fermeture plus rapide, atténuation de 108 dB une fois fermé.
