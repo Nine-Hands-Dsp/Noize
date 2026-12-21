@@ -1,5 +1,13 @@
 # Changelog Noize
 
+## 1.1.0 (21/12/2026)
+- Panic : nouvelle loi de tremblement, beaucoup plus présente entre 20 et 90 %.
+- Gate : nouveau seuil (de −93 à −1,5 dB), fermeture plus rapide, atténuation de 108 dB une fois fermé.
+- Repos : +0,58 dB et léger adoucissement de l'extrême aigu ; effet allumé, le son direct du Blend reste neutre.
+- Speed : boucle un peu moins réinjectée et légère baisse de niveau dans le dernier tiers de la course.
+- Octave : 3 ms de retard en plus.
+- Façade : embases jack entières (écrou et rondelle), posées contre la tranche, inscriptions IN / OUT décalées vers l'intérieur.
+
 ## 1.0.0 (21/12/2026)
 - Première version : transposeur d'octave chaotique, +1 et +2 octaves au footswitch.
 - Panic (tremblement de la lecture), Chaos (hauteur tirée au hasard à chaque grain, indépendante à gauche et à droite), Speed (réinjection courte), Rise (montée de 0 à 1,5 s).

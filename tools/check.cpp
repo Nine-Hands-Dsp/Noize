@@ -13,13 +13,13 @@ int main (int c, char** v)
 {
     ScopedJuceInitialiser_GUI gui; const File out (File::getCurrentWorkingDirectory().getChildFile (c > 1 ? v[1] : "shots")); out.createDirectory();
     using P = NoizeProcessor; P p; const int n = 512; const double sr = 48000; p.setRateAndBufferSizeDetails (sr, n); p.prepareToPlay (sr, n);
-    AudioBuffer<float> b (2, n); double ph = 0; float pk = 0; bool fin = true;
-    auto run = [&] (int blocks, MidiBuffer* first = nullptr, AudioBuffer<float>* rec = nullptr) { pk = 0; for (int k = 0; k < blocks; ++k) { for (int i = 0; i < n; ++i) { const float s = 0.2f * (float) std::sin (ph); ph += 2 * MathConstants<double>::pi * 196.0 / sr; b.setSample (0, i, s); b.setSample (1, i, s); } AudioBuffer<float> dry (b); MidiBuffer m; if (k == 0 && first) m = *first; p.processBlock (b, m); for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < n; ++i) { const float x = b.getSample (ch, i); fin = fin && std::isfinite (x); pk = jmax (pk, std::abs (x)); if (rec) rec->setSample (ch, k * n + i, x - dry.getSample (ch, i)); } } };
+    AudioBuffer<float> b (2, n); double ph = 0; const float restG = Decibels::decibelsToGain (0.58f); float pk = 0; bool fin = true;
+    auto run = [&] (int blocks, MidiBuffer* first = nullptr, AudioBuffer<float>* rec = nullptr) { pk = 0; for (int k = 0; k < blocks; ++k) { for (int i = 0; i < n; ++i) { const float s = 0.2f * (float) std::sin (ph); ph += 2 * MathConstants<double>::pi * 196.0 / sr; b.setSample (0, i, s); b.setSample (1, i, s); } AudioBuffer<float> dry (b); MidiBuffer m; if (k == 0 && first) m = *first; p.processBlock (b, m); for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < n; ++i) { const float x = b.getSample (ch, i); fin = fin && std::isfinite (x); pk = jmax (pk, std::abs (x)); if (rec) rec->setSample (ch, k * n + i, x - restG * dry.getSample (ch, i)); } } };
     auto rms = [&] (AudioBuffer<float>& r) { return r.getRMSLevel (0, 0, r.getNumSamples()); };
     AudioBuffer<float> d (2, 40 * n);
-    run (40, nullptr, &d); ok (rms (d) < 1e-6f, "repos : son inchange (" + String (rms (d)) + ")");
+    run (40, nullptr, &d); ok (rms (d) < 2e-3f, "repos : +0,58 dB et aigu adouci, comme (" + String (rms (d)) + ")");
     p.pressFoot (0, true); run (40, nullptr, &d); ok (rms (d) > 0.05f && p.octaveNow() == 1, "HOLD : appui = +1 octave");
-    p.pressFoot (0, false); run (4); run (40, nullptr, &d); ok (rms (d) < 1e-6f, "HOLD : relache = son direct");
+    p.pressFoot (0, false); run (4); run (40, nullptr, &d); ok (rms (d) < 2e-3f, "HOLD : relache = son direct");
     p.setPlain (P::pMode, 1); p.pressFoot (1, true); p.pressFoot (1, false); ok (p.octaveNow() == 2, "LATCH : un appui reste sur +2"); p.pressFoot (0, true); p.pressFoot (0, false); ok (p.octaveNow() == 1, "LATCH : +1 remplace +2"); p.pressFoot (0, true); ok (p.octaveNow() == 0, "LATCH : second appui eteint"); p.setPlain (P::pMode, 0);
     auto cc = [&] (int num, int val, int at = 0) { MidiBuffer m; m.addEvent (MidiMessage::controllerEvent (1, num, val), at); run (1, &m); };
     p.learnTarget = P::pOct2; cc (30, 127); cc (30, 0); pump (60); ok (p.ccMap[P::pOct2].load() == 30 && p.octaveNow() == 0, "MIDI Learn : le CC d'apprentissage n'agit pas");
