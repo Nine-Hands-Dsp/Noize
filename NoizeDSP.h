@@ -34,8 +34,9 @@ struct Tune
     double halfWindowMs = 23.958;                     // ecart entre les deux tetes (41,74 Hz a +1, 125,2 Hz a +2)
     double chaosMax = 218.0, chaosPow = 1.10;         // cents : part tenue
     double panicHeadExp = 0.0;                       // part propre a chaque tete : x (rapport / 2)^exp
-    double chaosBias2 = 12.0;                         // decalage moyen (cents) de CHAOS a +2 octaves
-    double chaos2 = 0.93, kick2 = 0.8;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
+    double kickTau2 = 3.0;                           // duree du coup de hauteur a +2 octaves (ms)
+    double chaosBias2 = 8.0;                          // decalage moyen (cents) de CHAOS a +2 octaves
+    double chaos2 = 0.93, kick2 = 5.0;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
     double kickRatio = 6.0, kickTauMs = 10.4;          // part qui retombe (x part tenue)
     double panicMs = 1.8, panicPow = 1.5, panicHz = 398.0, panicSplit = 0.35;   // amplitude (ms), tirages par seconde, part propre a chaque tete
     double aa = 0.46;
@@ -134,7 +135,7 @@ public:
             double p = phase + 0.5 * k; if (p >= 1.0) p -= 1.0;
             if (p < h.lastP - 0.25) launch (h, chaosC, p, ratio);      // la tete repart
             h.lastP = p;
-            h.kick *= kickK;
+            h.kick *= h.kk;
             const double r = ratio * std::exp2 (h.chaos * (1.0 / 1200.0)) + h.kick;
             h.delay = std::min ((double) size - 8.0, std::max (3.0, h.delay + 1.0 - r));
             out += read (h.delay + jit) * std::sin (kPi * p);
@@ -152,7 +153,7 @@ public:
     }
 
 private:
-    struct Head { double delay = 0, chaos = 0, kick = 0, lastP = 0, j0 = 0, j1 = 0; };
+    struct Head { double delay = 0, chaos = 0, kick = 0, kk = 0, lastP = 0, j0 = 0, j1 = 0; };
 
     double rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (double) rng / 2147483648.0 - 1.0; }
 
@@ -161,11 +162,12 @@ private:
         const double o2 = std::clamp ((ratio - 2.0) / 2.0, 0.0, 1.0);           // 0 a +1 octave, 1 a +2 octaves
         h.chaos = chaosC * (1.0 + (tune.chaos2 - 1.0) * o2) * rnd() - tune.chaosBias2 * o2 * std::min (1.0, chaosC / 15.0);   // a +2, CHAOS tire un peu vers le grave (mesure)
         h.kick = chaosC * tune.kickRatio * (1.0 + (tune.kick2 - 1.0) * o2) * 0.5 * (rnd() + rnd()) * (2.0 * 0.6931471805599453 / 1200.0);   // deplacement du retard
+        h.kk = std::exp (-1000.0 / ((tune.kickTauMs + (tune.kickTau2 - tune.kickTauMs) * o2) * fs));   // a +2, coup plus bref
         h.lastP = p;
         // retard de depart : fenetre nominale, allongee juste ce qu'il faut pour que la tete ne rattrape jamais l'ecriture
         const double life = window * (1.0 - p) / std::max (0.02, ratio - 1.0);      // en echantillons
         const double cMax = std::max (0.0, h.chaos), pMax = std::max (0.0, h.kick);
-        const double tau = 1.0 / std::max (1.0e-9, 1.0 - kickK);
+        const double tau = 1.0 / std::max (1.0e-9, 1.0 - h.kk);
         const double extra = std::min (life, 0.2 * fs) * ratio * (std::exp2 (cMax / 1200.0) - 1.0)
                            + tau * pMax * (1.0 - std::exp (-std::min (life, 0.2 * fs) / tau));
         h.delay = window * (1.0 - p) + extra + 4.0 + tune.extraMs * 0.001 * fs;

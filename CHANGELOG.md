@@ -1,5 +1,10 @@
 # Changelog Noize
 
+## 1.4.0 (22/12/2026)
+- +2 Octave : plus de grave dès que Chaos est actif (40 à 100 Hz et vers 250 Hz).
+- Chaos à +2 : décalage moyen vers le grave ramené de 12 à 8 cents.
+- +1 Octave inchangé.
+
 ## 1.3.0 (22/12/2026)
 - Panic : la partie commune du tremblement agit maintenant après la boucle de Speed. Les résonances de Speed ne tirent plus vers le grave la hauteur qui tremble (jusqu'à −36 cents avec Speed et Panic hauts).
 - Panic : même instabilité à +1 et à +2 octaves.
