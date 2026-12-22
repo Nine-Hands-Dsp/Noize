@@ -34,6 +34,7 @@ public:
     void setRiseTiming (int i);
     static constexpr int numArpRates = 7;
     static const char* arpRateName (int i);
+    std::atomic<float> arpNotes[8] {};                        // notes tirees au hasard
     std::atomic<int> arpStep { -1 };                          // pas en cours, pour la facade
     static const char* id (int i);
     static const char* label (int i);

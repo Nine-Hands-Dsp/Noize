@@ -1,5 +1,12 @@
 # Changelog Noize
 
+## 3.1.0 (22/12/2026)
+Trois motifs sans logique pour l'arpégiateur.
+- No Logic : n'importe quel demi-ton, à chaque pas.
+- No Rhythm : n'importe quel demi-ton et n'importe quelle durée, du demi-pas au double, toujours calés sur le morceau.
+- Total Mess : notes fausses, parfois sous la note jouée, durées libres et glissades. Aucun tempo.
+- La portée sous le nom montre les notes réellement tirées, et le tirage change à chaque ouverture (Random aussi).
+
 ## 3.0.0 (22/12/2026)
 Nouveau moteur ; un arpégiateur s'ajoute.
 - Grain et distorsion de Chaos et Panic plus justes.

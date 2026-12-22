@@ -295,6 +295,7 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
         if (meta.numBytes <= 3) handleEvent (meta.getMessage());
     }
     render (pos, n - pos);
+    for (int i = 0; i < 8; ++i) arpNotes[i].store (engine.arpNotes[i], std::memory_order_relaxed);
     arpStep.store (engine.arpStep(), std::memory_order_relaxed);
     midi.clear();
 }
