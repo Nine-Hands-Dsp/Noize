@@ -1,5 +1,16 @@
 # Changelog Noize
 
+## 1.5.0 (22/12/2026)
+- Moteur revu d'après la comparaison Klone de 01 h 09 et le suivi, grain par grain, des enregistrements de guitare de The Noise.
+- Panic : agit maintenant sur la vitesse de lecture, presque pareil pour les deux têtes, au lieu de secouer leur position. La hauteur bouge autant qu'avant sans distordre : à 100 %, la distorsion passe de −22 à environ −52 dB (−60 sur The Noise). Le niveau monte de 1,6 dB en haut de course.
+- Cadence des grains : elle suit la hauteur tirée au hasard, comme sur The Noise.
+- Coupe-bas de 1,5 Hz sur la voie transposée : supprime la composante continue et reproduit la traîne mesurée sur The Noise (−38 dB).
+- Speed : loi de réinjection plus forte (0,96 · x^1,8) et retard de la boucle légèrement agité par Chaos : la hauteur devient plus instable en haut de course au lieu de se figer, résonance plus longue au maximum.
+- Chaos : plage réduite de 218 à 195 cents, instabilité à moins de 10 cents de The Noise sur toute la course.
+- Gate : fermeture progressive et plus longue (environ 850 ms jusqu'au silence complet, comme The Noise).
+- Potards : lissage plus long de Speed, Input, Output et Blend.
+- Blend : son direct 0,25 dB plus bas quand l'effet est allumé ; retard minimal de lecture porté de 3 à 7 ms.
+
 ## 1.4.0 (22/12/2026)
 - +2 Octave : le coup de hauteur au début de chaque grain de Chaos est cinq fois plus fort et plus bref (3 ms au lieu de 10,4). Il redonne le grave que The Noise produit à +2 octaves dès que Chaos est actif (40 à 100 Hz et vers 250 Hz) : écart de timbre à +2 réduit de 2,7 à 1,3 dB sur les mesures de Klone.
 - Chaos à +2 : décalage moyen vers le grave ramené de 12 à 8 cents.
