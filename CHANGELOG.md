@@ -1,5 +1,10 @@
 # Changelog Noize
 
+## 1.9.0 (22/12/2026)
+- Panic : moins de distorsion et variations plus rapides.
+- Chaos : plage réduite de 192 à 181 cents.
+- Speed : ondulation de la boucle un peu plus lente et plus ample, niveau recalé avec Chaos.
+
 ## 1.8.0 (22/12/2026)
 - Grains : cadence fixe ; Chaos déplace seulement le point de départ de chaque grain (jusqu'à 6,5 ms, davantage en haut de course).
 - Panic : forme retouchée (variations tenues puis lissées) ; il agit un peu plus tôt dans la course et change aussi la cadence des grains.

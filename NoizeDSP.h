@@ -35,24 +35,23 @@ struct Params
 struct Tune
 {
     double halfWindowMs = 23.958;                     // ecart entre les deux tetes (41,74 Hz a +1, 125,2 Hz a +2)
-    double chaosMax = 192.0, chaosPow = 1.10;         // cents : part tenue
+    double chaosMax = 181.0, chaosPow = 1.10;         // cents : part tenue
     double kickTau2 = 3.25;                           // duree du coup de hauteur a +2 octaves (ms)
     double chaosBias2 = 8.0;                          // decalage moyen (cents) de CHAOS a +2 octaves
     double chaos2 = 1.05, kick2 = 3.67;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
     double kickRatio = 6.0, kickTauMs = 10.4;          // part qui retombe (x part tenue)
-    double pvHz = 450.0, pvAmt = 0.385, pvPow = 1.89, pvSplit = 0.1, pvTau = 0.52, pvRoom = 8.0;   // PANIC : vitesse de lecture aleatoire (tirages par seconde, ecart de rapport au maximum, part propre a chaque tete, lissage ms)
+    double pvLp = 140.0, pvAmt = 0.28, pvPow = 1.75, pvTau = 0.3, pvRoom = 8.0;   // PANIC : vitesse de lecture = bruit coupe a pvLp Hz (ecart de rapport au maximum, loi, lissage ms, marge de retard ms)
     double aa = 0.46;
-    double fbMs = 6.0, fbMax = 0.936, fbPow = 1.82;
-    double lmMs = 1.43, lmHz = 20.0, lmPow = 0.35, lmTone = 0.0;   // retard de la boucle SPEED agite par CHAOS (ms au maximum, tirages par seconde), aigu perdu a chaque tour
+    double fbMs = 6.0, fbMax = 0.936, fbPow = 1.74;
+    double lmMs = 1.8, lmHz = 12.0, lmPow = 0.35, lmTone = 0.0;   // retard de la boucle SPEED agite par CHAOS (ms au maximum, tirages par seconde), aigu perdu a chaque tour
     double sjMs = 6.5, sjPow = 0.68;                  // CHAOS : point de depart de chaque grain tire au hasard (ms au maximum)
-    double lmPanMs = 0.55;                            // part de l'agitation de la boucle venant de PANIC (ms au maximum)
+    double lmPanMs = 0.4;                            // part de l'agitation de la boucle venant de PANIC (ms au maximum)
     double fbPre = 1.0;                              // 1 : boucle SPEED avant la transposition
-    double fbChaosDb = -1.5;                         // SPEED au-dela de 40 % avec CHAOS : niveau retenu
-    double pvTau2 = 0.8;                             // PANIC : tirages tenus, lisses deux fois (ms)
+    double fbChaosDb = -0.6;                         // SPEED au-dela de 40 % avec CHAOS : niveau retenu
     double phPan = 1.0;                              // idem pour PANIC
     double phFree = 0.0;                             // part de la hauteur tiree au hasard qui change la cadence des grains
     double hpHz = 1.5, hpQ = 0.0;                 // coupe-bas (composante continue) de la voie transposee
-    double fbMidDb = -0.67, panicDb = 1.54;             // niveau : creux de SPEED a mi-course, hausse de PANIC au maximum
+    double fbMidDb = -0.5, panicDb = 1.94;             // niveau : creux de SPEED a mi-course, hausse de PANIC au maximum
     double fbTrimDb = -1.2, fbTrimFrom = 0.8;                           // baisse de niveau de SPEED en haut de course
     double extraMs = 7.0;                             // retard minimal de lecture (latence de l'octave mesuree : 11,6 ms)
     double restDb = 0.58;                             // gain au repos (effet coupe)
@@ -98,15 +97,21 @@ public:
         buf.assign ((size_t) size, 0.0f); w = 0;
         half = tune.halfWindowMs * 0.001 * fs; window = 2.0 * half;
         fbN = tune.fbMs * 0.001 * fs; fb.assign ((size_t) kFb, 0.0f); fbPos = 0;
-        phK = 1.0 - std::exp (-1000.0 / (tune.pvTau2 * fs)); pvK = 1.0 - std::exp (-1000.0 / (tune.pvTau * fs)); kickK = std::exp (-1000.0 / (tune.kickTauMs * fs));
+        pvK = 1.0 - std::exp (-1000.0 / (tune.pvTau * fs)); kickK = std::exp (-1000.0 / (tune.kickTauMs * fs));
         reset();
     }
     void reset()
     {
         std::fill (buf.begin(), buf.end(), 0.0f); std::fill (fb.begin(), fb.end(), 0.0f);
-        head[0] = head[1] = {}; aa[0] = aa[1] = {}; hp = {}; if (tune.hpHz > 0) hp.highpass (fs, tune.hpHz, tune.hpQ); setCutoff (1.0); phase = 0; lfo = v0 = v1 = 0;
+        head[0] = head[1] = {}; aa[0] = aa[1] = {}; nb0 = nb1 = {}; setPanicRate (1.0); hp = {}; if (tune.hpHz > 0) hp.highpass (fs, tune.hpHz, tune.hpQ); setCutoff (1.0); phase = 0;
     }
     // depart d'un effet : une seule tete au milieu de sa fenetre, l'autre a sa naissance
+    // PANIC : bruit coupe a pente raide ; k = etalonnage de la cadence
+    void setPanicRate (double k)
+    {
+        pvRate = k; const double f = std::min (tune.pvLp * k, 0.2 * fs);
+        nb0.lowpass (fs, f, 0.541); nb1.lowpass (fs, f, 1.307); nGain = std::sqrt (0.5 * fs / f / 1.03);
+    }
     void trigger (double chaosC)
     {
         phase = 0.5; rNow[0] = rNow[1] = 2.0;
@@ -118,7 +123,7 @@ public:
     {
         buf[(size_t) (w & (size - 1))] = (float) aa[1].tick (aa[0].tick (x)); ++w;
     }
-    double ph = 0, phK = 1, panicV = 0, startJ = 0, pvK = 1, rNow[2] { 2, 2 }, pvRate = 1, kick2K = 1, loopK = 1; 
+    double panicV = 0, startJ = 0, pvK = 1, rNow[2] { 2, 2 }, pvRate = 1, kick2K = 1, loopK = 1; 
     // SPEED : reinjection courte en phase inversee ; CHAOS agite le retard de la boucle
     float loop (float in, float g)
     {
@@ -145,19 +150,17 @@ public:
         if (phase >= 1.0) phase -= 1.0;
         double out = 0;
         // PANIC : la vitesse de lecture varie au hasard, sans a-coup, presque pareil pour les deux tetes : la hauteur bouge sans distordre
-        lfo += tune.pvHz * pvRate / fs; const bool draw = lfo >= 1.0; if (draw) { lfo -= 1.0; v0 = v1; v1 = rnd(); }
-        const double sm = 0.5 - 0.5 * std::cos (kPi * lfo); ph += (v1 - ph) * phK; const double shared = ph;
+        const double shared = nb1.tick (nb0.tick ((float) (rnd() * nGain)));
         for (int k = 0; k < 2; ++k)
         {
             auto& h = head[k];
-            if (draw) { h.j0 = h.j1; h.j1 = rnd(); }
-            h.pv += pvK * (panicV * ((1.0 - tune.pvSplit) * shared + tune.pvSplit * (h.j0 + (h.j1 - h.j0) * sm)) - h.pv);
+            h.pv += pvK * (panicV * shared - h.pv);
             double p = phase + 0.5 * k; if (p >= 1.0) p -= 1.0;
             if (p < h.lastP - 0.25) launch (h, chaosC, p, ratio);      // la tete repart
             h.lastP = p;
             h.kick *= h.kk;
             const double r = ratio * std::exp2 (h.chaos * (1.0 / 1200.0)) * (1.0 + h.pv) + h.kick;
-            rNow[k] = r;
+            rNow[k] = r; 
             h.delay = std::min ((double) size - 8.0, std::max (3.0, h.delay + 1.0 - r));
             out += read (h.delay) * std::sin (kPi * p);
         }
@@ -168,7 +171,7 @@ public:
     }
 
 private:
-    struct Head { double delay = 0, chaos = 0, kick = 0, kk = 0, lastP = 0, j0 = 0, j1 = 0, pv = 0; };
+    struct Head { double delay = 0, chaos = 0, kick = 0, kk = 0, lastP = 0, pv = 0;};
 
     double rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (double) rng / 2147483648.0 - 1.0; }
 
@@ -195,9 +198,9 @@ private:
         return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
     }
 
-    Tune tune; double fs = 48000, half = 1150, window = 2300, phase = 0, kickK = 1, lfo = 0, v0 = 0, v1 = 0;
+    Tune tune; double fs = 48000, half = 1150, window = 2300, phase = 0, kickK = 1;
     int size = 0, fbPos = 0; int64_t w = 0; uint32_t rng = 1;
-    std::vector<float> buf, fb; Head head[2]; Biquad aa[2], hp;
+    std::vector<float> buf, fb; Head head[2]; Biquad aa[2], hp, nb0, nb1; double nGain = 1;
 };
 
 // adoucissement de l'extreme aigu, -4,4 dB a 20 kHz) : un pole + un zero
@@ -250,7 +253,7 @@ public:
             if ((ctr++ & 15) == 0)
             {
                 for (int c = 0; c < numCh; ++c) ch[c].startJ = 0.5 * tune.sjMs * 0.001 * fs * (chs > 0 ? std::pow ((double) chs, tune.sjPow) : 0.0), ch[c].loopMod = 0.001 * fs * (tune.lmMs * std::pow ((double) chs, tune.lmPow) + tune.lmPanMs * pa);
-                for (int c = 0; c < numCh; ++c) { ch[c].panicV = tune.pvAmt * p.calPanic * std::pow ((double) pa, tune.pvPow); ch[c].pvRate = p.calPanicRate; ch[c].kick2K = p.calKick2; ch[c].loopK = p.calLoop; }
+                for (int c = 0; c < numCh; ++c) { ch[c].panicV = tune.pvAmt * p.calPanic * std::pow ((double) pa, tune.pvPow); if (ch[c].pvRate != p.calPanicRate) ch[c].setPanicRate (p.calPanicRate); ch[c].kick2K = p.calKick2; ch[c].loopK = p.calLoop; }
                 chaosC = tune.chaosMax * p.calChaos * std::pow ((double) chs, tune.chaosPow);
                 fbG = (float) std::min (0.985, tune.fbMax * p.calSpeed * std::pow ((double) sp, tune.fbPow));
                 if (p.calGateRel != gateRelK) { gateRelK = p.calGateRel; gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * gateRelK * fs))); }
