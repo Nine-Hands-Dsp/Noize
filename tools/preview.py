@@ -28,10 +28,11 @@ def knob(img, p, r, v):
     sz = int(round(2 * r * 800 / 793 * U)); a = -135 + 270 * v; L_ = [Image.open(os.path.join(A, f'knob_{n}.png')).convert('RGBA') for n in ('couronne', 'centre', 'indicateur')]
     s = Image.new('RGBA', (800, 800)); [s.alpha_composite(i.resize((800, 800))) for i in L_]; s = s.rotate(-a, Image.BICUBIC); s.alpha_composite(Image.open(os.path.join(A, 'knob_reflet.png')).convert('RGBA'))
     paste(img, np.asarray(s.resize((sz, sz), Image.LANCZOS)).astype(np.float32), *p)
+HALO = (215 / 255, 226 / 255, 33 / 255)
 def ring(c, p, lvl, r):
     R = r * 1.0775; w = r * .0674
-    for k in np.arange(20, 2.9, -1.5): c.set_source_rgba(*RED, .075 * lvl); c.set_line_width(k * R / 33.2); c.arc(*p, R, 0, 7); c.stroke()
-    for ww, al, co in ((w, .85, RED), (w * .42, .9, (1, .78, .72))): c.set_source_rgba(*co, al * lvl); c.set_line_width(ww); c.arc(*p, R, 0, 7); c.stroke()
+    for k in np.arange(20, 2.9, -1.5): c.set_source_rgba(*HALO, .075 * lvl); c.set_line_width(k * R / 33.2); c.arc(*p, R, 0, 7); c.stroke()
+    for ww, al, co in ((w, .85, HALO), (w * .42, .9, (.97, 1, .72))): c.set_source_rgba(*co, al * lvl); c.set_line_width(ww); c.arc(*p, R, 0, 7); c.stroke()
 def main(active=1, name='Alpha Panic', vals=(.62, .55, .4, .3), sm=(.5, .25, 1, .5), out='preview.png'):
     bgf = np.asarray(Image.open(os.path.join(A, 'background.png'))).astype(np.float32); img = bgf[..., :3].copy()
     s = cairo.ImageSurface(cairo.FORMAT_ARGB32, PW, PH); c = cairo.Context(s); c.scale(U, U); K = (.075, .075, .08); Y = (.84, .90, .12)

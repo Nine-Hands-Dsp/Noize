@@ -1,5 +1,15 @@
 # Changelog Noize
 
+## 2.2.0 (22/12/2026)
+Moteur affiné d'après une comparaison Klone de 2.1.0 et les enregistrements REAPER. Halo des footswitchs jaune.
+- Footswitchs : le halo prend la couleur du boîtier au lieu du rouge.
+- Speed et Chaos : le balayage de la boucle est un triangle, pas un sinus, et va plus loin (3,6 ms). Le frottement métallique à fond suit maintenant The Noise.
+- Chaos : chaque grain ne change de point de lecture qu'une fois. Les corrections en cours de grain ajoutaient de la distorsion.
+- Gate : seuil relevé de 3 dB, la loi est droite sur toute la course.
+- Input et Output : même temps de lissage, comme The Noise.
+- Rise Sync et Rise Rhythm : mêmes réglages et mêmes rythmes que The Noise, avec 3/4 en plus. Les projets de la 2.1.0 gardent leur durée de montée.
+- Channels : Stereo ou Mono, dans le menu clic droit.
+
 ## 2.1.0 (22/12/2026)
 Cinq ajouts, tous dans le menu clic droit. Les projets existants gardent exactement leur son.
 - Sound : ORIGINAL garde le grain de The Noise ; CLEAN cale chaque raccord sur la forme d'onde, l'octave ne tremble plus. PANIC, CHAOS et SPEED marchent dans les deux.

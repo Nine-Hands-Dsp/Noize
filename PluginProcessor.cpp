@@ -19,7 +19,7 @@ const std::vector<NoizePreset>& NoizeProcessor::factoryPresets()
         { "Metal Tube",        0.05f, 0.10f, 1.00f,   0.0f, 1.00f },
         { "Full Meltdown",     1.00f, 1.00f, 0.85f,  60.0f, 1.00f },
         // 2.1.0 : son propre, tempo, octave en dessous
-        { "One Bar Riser",     0.15f, 0.10f, 0.20f,   0.0f, 1.00f, 1, 5, 0, 0.00f },
+        { "One Bar Riser",     0.15f, 0.10f, 0.20f,   0.0f, 1.00f, 1, 6, 0, 0.00f },
         { "Tempo Wobble",      0.20f, 0.55f, 0.80f,   0.0f, 1.00f, 0, 0, 2, 0.00f },
         { "Heavy Stack",       0.00f, 0.00f, 0.00f,   0.0f, 0.50f, 1, 0, 0, 0.75f } };
     return p;
@@ -29,14 +29,14 @@ const char* NoizeProcessor::id (int i)
 {
     static const char* s[] = { "panic", "chaos", "speed", "rise", "input", "gate", "blend", "output", "mode", "oct1", "oct2", "midiFs",
                                "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel",
-                               "sound", "riseSync", "speedSync", "sub", "both" };
+                               "sound", "riseSync", "speedSync", "sub", "both", "riseRhythm", "channels" };
     return s[jlimit (0, (int) numParams - 1, i)];
 }
 const char* NoizeProcessor::label (int i)
 {
     static const char* s[] = { "Panic", "Chaos", "Speed", "Rise", "Input", "Gate", "Blend", "Output", "Hold / Latch", "+1 Octave", "+2 Octave", "MIDI Footswitch",
                                "Cal Panic", "Cal Panic Rate", "Cal Chaos", "Cal Speed", "Cal Loop", "Cal Kick 2", "Cal Wet", "Cal Gate Release",
-                               "Sound", "Rise Sync", "Speed Sync", "Sub Octave", "Both Octaves" };
+                               "Sound", "Rise Sync", "Speed Sync", "Sub Octave", "Both Octaves", "Rise Rhythm", "Channels" };
     return s[jlimit (0, (int) numParams - 1, i)];
 }
 
@@ -44,6 +44,17 @@ const char* NoizeProcessor::syncName (int i)
 {
     static const char* s[] = { "Free", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars" };
     return s[jlimit (0, numSync - 1, i)];
+}
+
+const char* NoizeProcessor::riseName (int i)
+{
+    static const char* s[] = { "Free", "1/16", "1/8", "1/4", "1/2", "3/4", "1 bar", "2 bars", "4 bars" };
+    return s[jlimit (0, numRise - 1, i)];
+}
+void NoizeProcessor::setRiseTiming (int i)
+{
+    if (i >= 1 && i <= 7) setPlain (pRiseRhythm, (float) i);
+    setPlain (pRiseSync, i <= 0 ? 0.0f : i == 8 ? 1.0f : 2.0f);
 }
 
 AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
@@ -88,10 +99,12 @@ AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
     flt (pCalGateRel, fac (0.5f, 2.0f), 1.0f, xs, unx);
     StringArray sync; for (int i = 0; i < numSync; ++i) sync.add (syncName (i));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pSound), 1 }, label (pSound), StringArray { "Original", "Clean" }, 0));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pRiseSync), 1 }, label (pRiseSync), sync, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pRiseSync), 1 }, label (pRiseSync), StringArray { "Off", "4 bars", "On" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pSpeedSync), 1 }, label (pSpeedSync), sync, 0));
     flt (pSub, unit, 0.0f, [] (float v, int) { return v < 0.005f ? String ("OFF") : String (roundToInt (v * 100.0f)) + " %"; }, [] (const String& s) { return s.containsIgnoreCase ("off") ? 0.0f : s.getFloatValue() * 0.01f; });
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pBoth), 1 }, label (pBoth), false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pRiseRhythm), 1 }, label (pRiseRhythm), StringArray { "0/0", "1/16", "1/8", "1/4", "1/2", "3/4", "1/1", "2/1" }, 2));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pChannels), 1 }, label (pChannels), StringArray { "Mono", "Stereo" }, 1));
     return { p.begin(), p.end() };
 }
 
@@ -237,7 +250,7 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
             p.panic = v[pPanic]; p.chaos = v[pChaos]; p.speed = v[pSpeed]; p.riseMs = v[pRise];
             p.inputDb = v[pInput]; p.outputDb = v[pOutput]; p.gateDb = v[pGate]; p.blend = v[pBlend];
             p.clean = live (pSound) > 0.5f; p.sub = live (pSub); p.bothReady = live (pBoth) > 0.5f; p.both = p.bothReady && live (pOct1) > 0.5f && live (pOct2) > 0.5f;
-            if (const int q = roundToInt (live (pRiseSync)); q > 0) p.riseMs = (float) (syncBeats (q) * 60000.0 / bpm);
+            if (const double b = riseBeats(); b >= 0.0) p.riseMs = (float) (b * 60000.0 / bpm);
             if (const int q = roundToInt (live (pSpeedSync)); q > 0)
             {
                 const double beats = syncBeats (q); p.lfoHz = (float) (bpm / (60.0 * beats));
@@ -247,7 +260,10 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
             p.calPanic = live (pCalPanic); p.calPanicRate = live (pCalPanicRate); p.calChaos = live (pCalChaos); p.calSpeed = live (pCalSpeed);
             p.calLoop = live (pCalLoop); p.calKick2 = live (pCalKick2); p.calWetDb = live (pCalWet); p.calGateRel = live (pCalGateRel);
             float* io[2] { buf.getWritePointer (0, from), nOut > 1 ? buf.getWritePointer (1, from) : nullptr };
-            engine.process (io, nOut, m, p);
+            const bool mono = nOut > 1 && live (pChannels) < 0.5f;          // Channels = Mono : gauche et droite melangees, un seul traitement
+            if (mono) for (int i = 0; i < m; ++i) io[0][i] = 0.5f * (io[0][i] + io[1][i]);
+            engine.process (io, mono ? 1 : nOut, m, p);
+            if (mono) std::copy (io[0], io[0] + m, io[1]);
             from += m; len -= m; clock += m;
         }
     };
@@ -286,9 +302,12 @@ void NoizeProcessor::setCurrentProgram (int i)
 {
     const auto& p = factoryPresets()[(size_t) jlimit (0, getNumPrograms() - 1, i)];
     setPlain (pPanic, p.panic); setPlain (pChaos, p.chaos); setPlain (pSpeed, p.speed); setPlain (pRise, p.rise); setPlain (pBlend, p.blend);
-    setPlain (pSound, (float) p.sound); setPlain (pRiseSync, (float) p.riseSync); setPlain (pSpeedSync, (float) p.speedSync); setPlain (pSub, p.sub);
+    setPlain (pSound, (float) p.sound); setRiseTiming (p.riseSync); setPlain (pSpeedSync, (float) p.speedSync); setPlain (pSub, p.sub);
     currentPreset = jlimit (0, getNumPrograms() - 1, i); edited = false; ++presetSerial;
 }
+// 2.1.0 : un seul reglage a 8 positions (libre, 1/16, 1/8, 1/4, 1/2, 1, 2, 4 mesures)
+static int riseFrom210 (int old) { return old <= 4 ? jmax (0, old) : jmin (8, old + 1); }
+
 bool NoizeProcessor::saveUser (int s)
 {
     if (! NineHandsUserPresets::save (*this, "Noize", s, notInPresets())) return false;
@@ -300,8 +319,11 @@ bool NoizeProcessor::loadUser (int s)
     if (const auto root = XmlDocument::parse (NineHandsUserPresets::file ("Noize")))                  // preset enregistre avant la 2.1.0 : ajouts au neutre
         for (auto* e : root->getChildIterator())
             if (e->getIntAttribute ("slot") == s)
+            {
                 for (int i : { (int) pSound, (int) pRiseSync, (int) pSpeedSync, (int) pSub })
                     if (! e->hasAttribute (id (i))) setPlain (i, 0.0f);
+                if (e->hasAttribute (id (pRiseSync)) && ! e->hasAttribute (id (pRiseRhythm))) setRiseTiming (riseFrom210 (roundToInt (e->getDoubleAttribute (id (pRiseSync)))));
+            }
     currentPreset = 100 + s; edited = false; ++presetSerial; return true;
 }
 String NoizeProcessor::presetName() const
@@ -327,7 +349,9 @@ void NoizeProcessor::setStateInformation (const void* data, int size)
     currentPreset = jlimit (0, 100 + NineHandsUserPresets::numSlots, (int) st.getProperty ("preset", 0));
     edited = (bool) st.getProperty ("edited", false);
     for (int i = 0; i < numLearn; ++i) ccMap[i] = jlimit (-1, 127, (int) st.getProperty (String ("cc_") + id (learnParam (i)), -1));
+    const int oldRise = st.getChildWithProperty ("id", id (pRiseRhythm)).isValid() ? -1 : roundToInt ((float) st.getChildWithProperty ("id", id (pRiseSync)).getProperty ("value", 0.0f));
     apvts.replaceState (st);
+    if (oldRise > 0) setRiseTiming (riseFrom210 (oldRise));              // projet de la 2.1.0
     if (! isLatch()) for (int i : { (int) pOct1, (int) pOct2 }) if (plain (i) > 0.5f) prm[i]->setValueNotifyingHost (0.0f);   // HOLD : jamais d'octave restee enfoncee
     ++presetSerial;
 }

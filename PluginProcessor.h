@@ -17,12 +17,19 @@ public:
               // reglages caches d'etalonnage (absents de la facade et des presets) : Klone les regle pour coller a The Noise
               pCalPanic, pCalPanicRate, pCalChaos, pCalSpeed, pCalLoop, pCalKick2, pCalWet, pCalGateRel,
               // ajouts de la 2.1.0 (a la fin : les numeros des autres reglages ne bougent pas), neutres par defaut
-              pSound, pRiseSync, pSpeedSync, pSub, pBoth, numParams };
+              pSound, pRiseSync, pSpeedSync, pSub, pBoth,
+              // 2.2.0 : comme The Noise (Rise Sync, Rise Rhythm, Channels)
+              pRiseRhythm, pChannels, numParams };
     static constexpr int firstCal = pCalPanic;
     static constexpr int numKnobs = 8, numLearn = 12;         // commandes assignables : potards, inverseur, footswitchs, octave en dessous
     static constexpr int learnParam (int j) { return j < pMidiFs ? j : (int) pSub; }
     static constexpr int numSync = 8;                         // 0 = libre, puis 1/16 ... 4 mesures
     static const char* syncName (int i);
+    // montee au tempo : 0 = libre (potard RISE), 1..7 = rythmes de The Noise (1/16 ... 2/1), 8 = 4 mesures
+    static constexpr int numRise = 9;
+    static const char* riseName (int i);
+    int riseTiming() const { const int s = juce::roundToInt (plain (pRiseSync)); return s == 0 ? 0 : s == 1 ? 8 : juce::roundToInt (plain (pRiseRhythm)); }
+    void setRiseTiming (int i);
     static const char* id (int i);
     static const char* label (int i);
 
@@ -72,7 +79,7 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    static juce::StringArray notInPresets() { return { "oct1", "oct2", "mode", "midiFs", "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel", "both" }; }
+    static juce::StringArray notInPresets() { return { "oct1", "oct2", "mode", "midiFs", "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel", "both", "channels" }; }
     void timerCallback() override;
     void handleEvent (const juce::MidiMessage&);
     void queue (int i, float plainValue);
@@ -88,6 +95,12 @@ private:
     struct Ramp { bool active = false; float value = 0, target = 0, step = 0, lo = 1, hi = 0; int left = 0, msb = -1; juce::int64 last = 0; } ramps[numKnobs];
     double bpm = 120.0, barBeats = 4.0;
     double syncBeats (int i) const { static const double b[] { 0, 0.25, 0.5, 1, 2 }; return i <= 4 ? b[juce::jmax (0, i)] : barBeats * (1 << (i - 5)); }
+    double riseBeats() const                                  // duree en noires ; -1 = libre
+    {
+        static const double b[] { 0, 0.25, 0.5, 1, 2, 3 };
+        const int s = juce::roundToInt (live (pRiseSync)), r = juce::roundToInt (live (pRiseRhythm));
+        return s == 0 ? -1.0 : s == 1 ? barBeats * 4 : r <= 5 ? b[juce::jmax (0, r)] : barBeats * (r - 5);
+    }
     int prevCC[2] {};
     juce::int64 clock = 0;
     double sr = 48000;

@@ -6,7 +6,7 @@ using namespace juce;
 
 namespace
 {
-    const Colour ink (0xff131315), acid (0xffd6e61f), red (0xffff2a22), ringCore (0xffffc8b8), menuAccent (0xffd6e61f);
+    const Colour ink (0xff131315), acid (0xffd6e61f), red (0xffff2a22), halo (0xffd7e221), ringCore (0xfff8ffb8), menuAccent (0xffd6e61f);
     Image png (const void* d, int n) { return ImageCache::getFromMemory (d, n); }
     Rectangle<float> around (Point<float> c, float s) { return Rectangle<float> (s, s).withCentre (c); }
 
@@ -203,8 +203,8 @@ void NoizeEditor::drawRing (Graphics& g, int i)                             // h
     {
         { Graphics::ScopedSaveState ss (g); g.setOpacity (0.55f * lv * glow); g.drawImage (refletCache, around (c, footSprite)); }
         Path p; p.addEllipse (around (c, ringR * 2.0f));
-        for (float w = 20.0f; w > 2.9f; w -= 1.5f) { g.setColour (red.withAlpha (0.075f * glow * lv)); g.strokePath (p, PathStrokeType (w * ringR / 33.2f)); }
-        g.setColour (red.withAlpha (0.85f * lv));     g.strokePath (p, PathStrokeType (ringW));
+        for (float w = 20.0f; w > 2.9f; w -= 1.5f) { g.setColour (halo.withAlpha (0.075f * glow * lv)); g.strokePath (p, PathStrokeType (w * ringR / 33.2f)); }
+        g.setColour (halo.withAlpha (0.85f * lv));     g.strokePath (p, PathStrokeType (ringW));
         g.setColour (ringCore.withAlpha (0.9f * lv)); g.strokePath (p, PathStrokeType (ringW * 0.42f));
     }
     if (footDown == i) { g.setColour (Colours::black.withAlpha (0.25f)); g.fillEllipse (around (c, footR * 1.96f)); }
@@ -260,14 +260,21 @@ void NoizeEditor::timerCallback()
         if (loaded) continue;
         if (i < Pr::numKnobs)
         {
-            const int sy = i == Pr::pRise ? roundToInt (proc.plain (Pr::pRiseSync)) : 0;
-            flash (sy > 0 ? "Rise  " + String (Pr::syncName (sy)) + "  (tempo)" : String (Pr::label (i)) + "  " + proc.valueText (i));
+            const int sy = i == Pr::pRise ? proc.riseTiming() : 0;
+            flash (sy > 0 ? "Rise  " + String (Pr::riseName (sy)) + "  (tempo)" : String (Pr::label (i)) + "  " + proc.valueText (i));
             const bool inFactory = i == Pr::pPanic || i == Pr::pChaos || i == Pr::pSpeed || i == Pr::pRise || i == Pr::pBlend;
             if (inFactory || proc.currentPreset.load() >= 100) proc.edited = true;
         }
         else if (i == Pr::pMode)  flash (v > 0.5f ? "Latch : press to toggle" : "Hold : on while pressed");
         else if (i == Pr::pBoth)  flash (v > 0.5f ? "Both octaves : +1 and +2 mixed" : "Both octaves : +2 wins");
-        else if (i == Pr::pSound || i == Pr::pRiseSync || i == Pr::pSpeedSync || i == Pr::pSub)
+        else if (i == Pr::pRiseSync || i == Pr::pRiseRhythm)
+        {
+            const int t = proc.riseTiming();
+            flash (t > 0 ? "Rise  " + String (Pr::riseName (t)) + "  (tempo)" : i == Pr::pRiseSync ? String ("Rise  Free") : String (Pr::label (i)) + "  " + proc.valueText (i));
+            proc.edited = true;
+        }
+        else if (i == Pr::pChannels) flash (v > 0.5f ? "Channels : stereo" : "Channels : mono");
+        else if (i == Pr::pSound || i == Pr::pSpeedSync || i == Pr::pSub)
         {
             flash (String (Pr::label (i)) + "  " + proc.valueText (i));
             proc.edited = true;
@@ -383,12 +390,16 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
         const bool cl = proc.plain (Pr::pSound) > 0.5f;
         PopupMenu so; NineHandsMenu::addItem (so, 400, "Original  (The Noise grain)", icoDot, true, ! cl); NineHandsMenu::addItem (so, 401, "Clean  (smooth octave)", icoDot, true, cl);
         m.addSubMenu ("Sound", so);
-        PopupMenu ri, sp; const int rs = roundToInt (proc.plain (Pr::pRiseSync)), ss = roundToInt (proc.plain (Pr::pSpeedSync));
+        PopupMenu ri, sp; const int rs = proc.riseTiming(), ss = roundToInt (proc.plain (Pr::pSpeedSync));
         for (int i = 0; i < Pr::numSync; ++i)
         {
-            NineHandsMenu::addItem (ri, 410 + i, i == 0 ? String ("Free  (RISE knob)") : String (Pr::syncName (i)), icoDot, true, rs == i);
             NineHandsMenu::addItem (sp, 420 + i, i == 0 ? String ("Free  (SPEED knob)") : String (Pr::syncName (i)), icoDot, true, ss == i);
-            if (i == 0) { ri.addSeparator(); sp.addSeparator(); }
+            if (i == 0) sp.addSeparator();
+        }
+        for (int i = 0; i < Pr::numRise; ++i)
+        {
+            NineHandsMenu::addItem (ri, 410 + i, i == 0 ? String ("Free  (RISE knob)") : String (Pr::riseName (i)), icoDot, true, rs == i);
+            if (i == 0) ri.addSeparator();
         }
         m.addSubMenu ("Rise timing", ri); m.addSubMenu ("Speed sweep timing", sp);
         PopupMenu su; const int now = roundToInt (proc.plain (Pr::pSub) * 100.0f);
@@ -397,6 +408,9 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
         PopupMenu bo; const bool both = proc.isBoth();
         NineHandsMenu::addItem (bo, 440, "+2 wins", icoSwitch, true, ! both); NineHandsMenu::addItem (bo, 441, "Mix +1 and +2", icoSwitch, true, both);
         m.addSubMenu ("Both footswitches on", bo);
+        PopupMenu ch; const bool st = proc.plain (Pr::pChannels) > 0.5f;
+        NineHandsMenu::addItem (ch, 450, "Stereo", icoDot, true, st); NineHandsMenu::addItem (ch, 451, "Mono  (left + right mixed)", icoDot, true, ! st);
+        m.addSubMenu ("Channels", ch);
     }
     m.addSeparator();
     PopupMenu midi; midi.addSectionHeader ("MIDI Learn");
@@ -431,7 +445,8 @@ void NoizeEditor::handleMenu (int r)
     else if (r > 200 && r < 300) proc.loadUser (r - 200);
     else if (r > 300 && r < 400) { if (proc.saveUser (r - 300)) flash ("Saved  User " + String (r - 300)); }
     else if (r == 400 || r == 401) proc.setPlain (Pr::pSound, (float) (r - 400));
-    else if (r >= 410 && r < 410 + Pr::numSync) proc.setPlain (Pr::pRiseSync, (float) (r - 410));
+    else if (r >= 410 && r < 410 + Pr::numRise) proc.setRiseTiming (r - 410);
+    else if (r == 450 || r == 451) proc.setPlain (Pr::pChannels, r == 450 ? 1.0f : 0.0f);
     else if (r >= 420 && r < 420 + Pr::numSync) proc.setPlain (Pr::pSpeedSync, (float) (r - 420));
     else if (r >= 430 && r <= 434) proc.setPlain (Pr::pSub, 0.25f * (float) (r - 430));
     else if (r == 440 || r == 441)
