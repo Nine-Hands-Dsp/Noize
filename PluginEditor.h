@@ -35,9 +35,9 @@ public:
     NineHandsMenu::MenuLnf menuLnf;
 
 private:
-    enum class Hit { none, toggle, foot1, foot2, prev, name, next };
+    enum class Hit { none, toggle, foot1, foot2, prev, name, next, arp };
     Hit hitAt (juce::Point<float>) const;
-    static int learnIndex (Hit h) { return h == Hit::toggle ? NoizeProcessor::pMode : h == Hit::foot1 ? NoizeProcessor::pOct1 : h == Hit::foot2 ? NoizeProcessor::pOct2 : -1; }
+    static int learnIndex (Hit h) { return h == Hit::toggle ? NoizeProcessor::pMode : h == Hit::foot1 ? NoizeProcessor::pOct1 : h == Hit::foot2 ? NoizeProcessor::pOct2 : h == Hit::arp ? 12 : -1; }
 
     void timerCallback() override;
     void useSoftwareRenderer();
@@ -48,6 +48,8 @@ private:
     void drawPrint (juce::Graphics&);
     void drawRing (juce::Graphics&, int i);
     void drawBar (juce::Graphics&);
+    void drawArp (juce::Graphics&);
+    void addArpItems (juce::PopupMenu&);
     void flash (const juce::String&, double seconds = 2.5);
     void stepPreset (int);
     void showPresetMenu();
@@ -68,6 +70,7 @@ private:
     double lastPaintMs = 0, askedMs = 0, scaleMs = 0, rendererMs = 0, glowMs = 0;
 
     int glowPc = 100, shownMode = 0, serial = 0, footDown = -1;
+    int drawnArpKey = -2;
     float ring[2] {}, drawnRing[2] { -1, -1 }, last[NoizeProcessor::numParams] {};
     double toggleMidUntil = 0, statusUntil = 0, learnUntil = 0; bool drawnMoving = false; int drawnMode = -1, drawnFoot = -1;
     juce::String status, learnText, drawnStatus, drawnPreset; float statusAlpha = 0, drawnAlpha = -1;

@@ -193,6 +193,27 @@ void NoizeEditor::paint (Graphics& g)
     g.drawImage (toggleCache[moving ? 1 : shownMode == 1 ? 0 : 2], around (layout::togglePos, layout::toggleS));
     for (int i = 0; i < 2; ++i) drawRing (g, i);
     drawBar (g);
+    drawArp (g);
+}
+
+// ARP, sous le nom : presque eteint au repos ; allume, une petite portee suit les notes
+void NoizeEditor::drawArp (Graphics& g)
+{
+    using Pr = NoizeProcessor; using namespace layout;
+    const bool on = proc.plain (Pr::pArp) > 0.5f; const int step = on ? proc.arpStep.load() : -1;
+    const auto& pat = noize::arpPattern (roundToInt (proc.plain (Pr::pArpPattern))); const int o = proc.octaveNow() == 2 ? 1 : 0, n = pat.n[o];
+    Graphics::ScopedSaveState ss (g);
+    const float x0 = arpPos.x - 80.0f, y = arpPos.y;
+    g.setColour (acid.withAlpha (on ? 1.0f : hover == Hit::arp ? 0.75f : 0.42f));
+    g.fillPath (textPath (medium, "ARP", { on ? x0 + 17.0f : arpPos.x, y }, 13.0f, 0.20f));
+    if (! on) return;
+    const float sx = x0 + 48.0f, w = 112.0f / (float) n, dash = jmin (16.0f, w - 5.0f);
+    for (int i = 0; i < n; ++i)
+    {
+        const float yy = y + 7.0f - 14.0f * (float) pat.step[o][i] / (o == 1 ? 24.0f : 12.0f);
+        g.setColour ((i == step ? Colour (0xfff8ffb8) : acid).withAlpha (i == step ? 1.0f : 0.5f));
+        g.fillRoundedRectangle (sx + w * (float) i, yy - 1.4f, dash, 2.8f, 1.4f);
+    }
 }
 
 void NoizeEditor::drawRing (Graphics& g, int i)                             // halo d'Octopus, dans la gorge du footswitch
@@ -273,6 +294,11 @@ void NoizeEditor::timerCallback()
             flash (t > 0 ? "Rise  " + String (Pr::riseName (t)) + "  (tempo)" : i == Pr::pRiseSync ? String ("Rise  Free") : String (Pr::label (i)) + "  " + proc.valueText (i));
             proc.edited = true;
         }
+        else if (i == Pr::pArp || i == Pr::pArpPattern || i == Pr::pArpRate)
+        {
+            flash (i == Pr::pArp ? (v > 0.5f ? "Arp  On  " + String (CharPointer_UTF8 ("\xc2\xb7  ")) + proc.valueText (Pr::pArpPattern) + "  " + proc.valueText (Pr::pArpRate) : String ("Arp  Off")) : "Arp  " + proc.valueText (i));
+            proc.edited = true;
+        }
         else if (i == Pr::pChannels) flash (v > 0.5f ? "Channels : stereo" : "Channels : mono");
         else if (i == Pr::pSound || i == Pr::pSpeedSync || i == Pr::pSub)
         {
@@ -296,6 +322,8 @@ void NoizeEditor::timerCallback()
     drawnFoot = footDown;
     const bool moving = now < toggleMidUntil;
     if (moving != drawnMoving || shownMode != drawnMode) { drawnMoving = moving; drawnMode = shownMode; askRepaint (around (layout::togglePos, layout::toggleS)); }
+    const int ak = (proc.plain (NoizeProcessor::pArp) > 0.5f ? 1000 + proc.arpStep.load() : 0) + 100 * roundToInt (proc.plain (NoizeProcessor::pArpPattern)) + (proc.octaveNow() == 2 ? 50 : 0) + (hover == Hit::arp ? 25 : 0);
+    if (ak != drawnArpKey) { drawnArpKey = ak; askRepaint (Rectangle<float> (layout::arpW, layout::arpH).withCentre (layout::arpPos)); }
     const auto name = proc.presetName();
     if (std::abs (statusAlpha - drawnAlpha) > 0.002f || status != drawnStatus || name != drawnPreset || hover != drawnHover)
     { drawnAlpha = statusAlpha; drawnStatus = status; drawnPreset = name; drawnHover = hover; askRepaint (layout::presetRect); }
@@ -308,6 +336,7 @@ NoizeEditor::Hit NoizeEditor::hitAt (Point<float> p) const
     if (std::abs (u.x - layout::togglePos.x) < 46.0f && std::abs (u.y - layout::togglePos.y) < 66.0f) return Hit::toggle;
     if (u.getDistanceFrom (layout::footPos[0]) < layout::footFlat * 0.58f) return Hit::foot1;
     if (u.getDistanceFrom (layout::footPos[1]) < layout::footFlat * 0.58f) return Hit::foot2;
+    if (Rectangle<float> (layout::arpW, layout::arpH).withCentre (layout::arpPos).contains (u)) return Hit::arp;
     const auto r = layout::presetRect;
     if (r.contains (u)) return u.x < r.getX() + layout::arrowW ? Hit::prev : u.x > r.getRight() - layout::arrowW ? Hit::next : Hit::name;
     return Hit::none;
@@ -331,6 +360,7 @@ void NoizeEditor::mouseDown (const MouseEvent& e)
         case Hit::prev:  stepPreset (-1); break;
         case Hit::next:  stepPreset (1); break;
         case Hit::name:  showPresetMenu(); break;
+        case Hit::arp:   proc.setPlain (NoizeProcessor::pArp, proc.plain (NoizeProcessor::pArp) > 0.5f ? 0.0f : 1.0f); break;
         case Hit::none:  break;
     }
 }
@@ -368,6 +398,18 @@ void NoizeEditor::showPresetMenu()
     m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (a)), [s = Component::SafePointer<NoizeEditor> (this)] (int r) { if (s != nullptr) s->handleMenu (r); });
 }
 
+void NoizeEditor::addArpItems (PopupMenu& a)
+{
+    using namespace NineHandsMenu; using Pr = NoizeProcessor;
+    const int pt = roundToInt (proc.plain (Pr::pArpPattern)), rt = roundToInt (proc.plain (Pr::pArpRate)); const bool on = proc.plain (Pr::pArp) > 0.5f;
+    NineHandsMenu::addItem (a, 460, "Off", icoDot, true, ! on); NineHandsMenu::addItem (a, 461, "On", icoDot, true, on);
+    a.addSeparator();
+    for (int i = 0; i < noize::numArpPatterns; ++i) NineHandsMenu::addItem (a, 470 + i, noize::arpPattern (i).name, icoDot, true, pt == i);
+    a.addSeparator();
+    static const int order[] { 0, 6, 1, 2, 3, 4, 5 };
+    for (int i : order) NineHandsMenu::addItem (a, 480 + i, Pr::arpRateName (i), icoDot, true, rt == i);
+}
+
 PopupMenu NoizeEditor::buildContextMenu (int li)
 {
     using namespace NineHandsMenu; using Pr = NoizeProcessor;
@@ -376,8 +418,9 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
     const int lt = proc.learnTarget.load();
     if (li >= 0)
     {
-        const String n = Pr::label (li);
+        const String n = Pr::label (Pr::learnParam (li));
         addHeader (m, menuLnf.f, li < Pr::numKnobs ? icoKnob : icoSwitch, menuAccent, n, "MIDI: " + cc (li));
+        if (Pr::learnParam (li) == Pr::pArp) { addArpItems (m); m.addSeparator(); }
         NineHandsMenu::addItem (m, 1000 + li, "MIDI Learn: " + n, icoMidi, true, lt == li);
         NineHandsMenu::addItem (m, 1100 + li, "Clear MIDI: " + n, icoClear, proc.ccMap[li].load() >= 0);
         NineHandsMenu::addItem (m, 1200, "Cancel MIDI learn", icoClear, lt >= 0);
@@ -390,6 +433,7 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
         const bool cl = proc.plain (Pr::pSound) > 0.5f;
         PopupMenu so; NineHandsMenu::addItem (so, 400, "Original  (The Noise grain)", icoDot, true, ! cl); NineHandsMenu::addItem (so, 401, "Clean  (smooth octave)", icoDot, true, cl);
         m.addSubMenu ("Sound", so);
+        PopupMenu ar; addArpItems (ar); m.addSubMenu ("Arpeggiator", ar);
         PopupMenu ri, sp; const int rs = proc.riseTiming(), ss = roundToInt (proc.plain (Pr::pSpeedSync));
         for (int i = 0; i < Pr::numSync; ++i)
         {
@@ -446,6 +490,9 @@ void NoizeEditor::handleMenu (int r)
     else if (r > 300 && r < 400) { if (proc.saveUser (r - 300)) flash ("Saved  User " + String (r - 300)); }
     else if (r == 400 || r == 401) proc.setPlain (Pr::pSound, (float) (r - 400));
     else if (r >= 410 && r < 410 + Pr::numRise) proc.setRiseTiming (r - 410);
+    else if (r == 460 || r == 461) proc.setPlain (Pr::pArp, (float) (r - 460));
+    else if (r >= 470 && r < 470 + noize::numArpPatterns) { proc.setPlain (Pr::pArpPattern, (float) (r - 470)); if (proc.plain (Pr::pArp) < 0.5f) proc.setPlain (Pr::pArp, 1.0f); }
+    else if (r >= 480 && r < 480 + Pr::numArpRates) proc.setPlain (Pr::pArpRate, (float) (r - 480));
     else if (r == 450 || r == 451) proc.setPlain (Pr::pChannels, r == 450 ? 1.0f : 0.0f);
     else if (r >= 420 && r < 420 + Pr::numSync) proc.setPlain (Pr::pSpeedSync, (float) (r - 420));
     else if (r >= 430 && r <= 434) proc.setPlain (Pr::pSub, 0.25f * (float) (r - 430));
