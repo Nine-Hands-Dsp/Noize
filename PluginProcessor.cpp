@@ -114,7 +114,7 @@ AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pBoth), 1 }, label (pBoth), false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pRiseRhythm), 1 }, label (pRiseRhythm), StringArray { "0/0", "1/16", "1/8", "1/4", "1/2", "3/4", "1/1", "2/1" }, 2));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pChannels), 1 }, label (pChannels), StringArray { "Mono", "Stereo" }, 1));
-    StringArray pats, rates; for (int i = 0; i < noize::numArpPatterns; ++i) pats.add (noize::arpPattern (i).name); pats.add ("Custom"); for (int i = 0; i < numArpRates; ++i) rates.add (arpRateName (i));
+    StringArray pats, rates; for (int i = 0; i < noize::numArpPatterns; ++i) pats.add (noize::arpPattern (i).name); pats.add ("Custom"); pats.add ("Random"); for (int i = 0; i < numArpRates; ++i) rates.add (arpRateName (i));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pArp), 1 }, label (pArp), false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pArpPattern), 1 }, label (pArpPattern), pats, 2));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pArpRate), 1 }, label (pArpRate), rates, 3));
@@ -297,6 +297,7 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
         if (meta.numBytes <= 3) handleEvent (meta.getMessage());
     }
     render (pos, n - pos);
+    for (int i = 0; i < 8; ++i) arpNotes[i].store (engine.arpNotes[i], std::memory_order_relaxed);
     arpStep.store (engine.arpStep(), std::memory_order_relaxed);
     midi.clear();
 }
@@ -396,6 +397,7 @@ bool NoizeProcessor::loadUser (int s)
                 for (int i : { (int) pSound, (int) pRiseSync, (int) pSpeedSync, (int) pSub, (int) pArp })
                     if (! e->hasAttribute (id (i))) setPlain (i, 0.0f);
                 if (e->hasAttribute ("arpSteps")) setArp (e->getStringAttribute ("arpSteps"), e->getStringAttribute ("arpName"));
+                else if (roundToInt (plain (pArpPattern)) == noize::arpCustom) setPlain (pArpPattern, (float) noize::arpRandom);      // 3.0 / 3.1 : cette place etait Random
                 if (e->hasAttribute (id (pRiseSync)) && ! e->hasAttribute (id (pRiseRhythm))) setRiseTiming (riseFrom210 (roundToInt (e->getDoubleAttribute (id (pRiseSync)))));
             }
     currentPreset = 100 + s; edited = false; ++presetSerial; return true;
@@ -427,6 +429,7 @@ void NoizeProcessor::setStateInformation (const void* data, int size)
     for (int i = 0; i < numLearn; ++i) ccMap[i] = jlimit (-1, 127, (int) st.getProperty (String ("cc_") + id (learnParam (i)), -1));
     const int oldRise = st.getChildWithProperty ("id", id (pRiseRhythm)).isValid() ? -1 : roundToInt ((float) st.getChildWithProperty ("id", id (pRiseSync)).getProperty ("value", 0.0f));
     apvts.replaceState (st);
+    if (! st.hasProperty ("arpSteps") && roundToInt (plain (pArpPattern)) == noize::arpCustom) setPlain (pArpPattern, (float) noize::arpRandom);      // 3.0 / 3.1 : cette place etait Random
     if (oldRise > 0) setRiseTiming (riseFrom210 (oldRise));              // projet de la 2.1.0
     if (! isLatch()) for (int i : { (int) pOct1, (int) pOct2 }) if (plain (i) > 0.5f) prm[i]->setValueNotifyingHost (0.0f);   // HOLD : jamais d'octave restee enfoncee
     ++presetSerial;

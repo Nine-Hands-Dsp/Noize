@@ -46,6 +46,7 @@ public:
     bool saveArp (const juce::String& name);
     bool loadArp (const juce::String& name);
     bool deleteArp (const juce::String& name);
+    std::atomic<int> arpNotes[8] {};                          // notes tirees au hasard
     std::atomic<int> arpStep { -1 };                          // pas en cours, pour la facade
     static const char* id (int i);
     static const char* label (int i);
