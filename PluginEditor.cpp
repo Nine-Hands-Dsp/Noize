@@ -210,7 +210,13 @@ void NoizeEditor::drawArp (Graphics& g)
     const float sx = x0 + 48.0f, w = 112.0f / (float) n, dash = jmin (16.0f, w - 5.0f);
     for (int i = 0; i < n; ++i)
     {
-        const float yy = y + 7.0f - 14.0f * (float) pat.step[o][i] / (o == 1 ? 24.0f : 12.0f);
+        float st = (float) pat.step[o][i];
+        if (roundToInt (proc.plain (Pr::pArpPattern)) >= noize::firstRandomArp)         // au hasard : la portee montre les notes vraiment tirees
+        {
+            st = step >= 0 ? proc.arpNotes[i].load (std::memory_order_relaxed) : -99.0f;
+            if (st < -90.0f) st = o == 1 ? 12.0f : 6.0f;
+        }
+        const float yy = y + 7.0f - 14.0f * jlimit (-0.25f, 1.0f, st / (o == 1 ? 24.0f : 12.0f));
         g.setColour ((i == step ? Colour (0xfff8ffb8) : acid).withAlpha (i == step ? 1.0f : 0.5f));
         g.fillRoundedRectangle (sx + w * (float) i, yy - 1.4f, dash, 2.8f, 1.4f);
     }
@@ -404,7 +410,12 @@ void NoizeEditor::addArpItems (PopupMenu& a)
     const int pt = roundToInt (proc.plain (Pr::pArpPattern)), rt = roundToInt (proc.plain (Pr::pArpRate)); const bool on = proc.plain (Pr::pArp) > 0.5f;
     NineHandsMenu::addItem (a, 460, "Off", icoDot, true, ! on); NineHandsMenu::addItem (a, 461, "On", icoDot, true, on);
     a.addSeparator();
-    for (int i = 0; i < noize::numArpPatterns; ++i) NineHandsMenu::addItem (a, 470 + i, noize::arpPattern (i).name, icoDot, true, pt == i);
+    static const char* more[] { "", "", "", "", "", "  (notes of a chord)", "  (any note)", "  (any note, any length)", "  (out of tune, slides, no tempo)" };
+    for (int i = 0; i < noize::numArpPatterns; ++i)
+    {
+        if (i == noize::firstRandomArp) a.addSeparator();
+        NineHandsMenu::addItem (a, 470 + i, String (noize::arpPattern (i).name) + more[i], icoDot, true, pt == i);
+    }
     a.addSeparator();
     static const int order[] { 0, 6, 1, 2, 3, 4, 5 };
     for (int i : order) NineHandsMenu::addItem (a, 480 + i, Pr::arpRateName (i), icoDot, true, rt == i);
