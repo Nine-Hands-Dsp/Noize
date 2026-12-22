@@ -1,5 +1,15 @@
 # Changelog Noize
 
+## 2.2.0 (22/12/2026)
+Moteur affiné. Halo des footswitchs jaune.
+- Footswitchs : le halo prend la couleur du boîtier au lieu du rouge.
+- Speed et Chaos : balayage plus large, frottement métallique plus juste à fond.
+- Chaos : chaque grain ne change de point de lecture qu'une fois. Les corrections en cours de grain ajoutaient de la distorsion.
+- Gate : seuil relevé de 3 dB, la loi est droite sur toute la course.
+- Input et Output : même temps de lissage.
+- Rise Sync et Rise Rhythm : nouveaux réglages et rythmes, avec 3/4 en plus. Les projets de la 2.1.0 gardent leur durée de montée.
+- Channels : Stereo ou Mono, dans le menu clic droit.
+
 ## 2.1.0 (22/12/2026)
 Cinq ajouts, tous dans le menu clic droit. Les projets existants gardent exactement leur son.
 - Sound : ORIGINAL garde un grain brut ; CLEAN cale chaque raccord sur la forme d'onde, l'octave ne tremble plus. PANIC, CHAOS et SPEED marchent dans les deux.

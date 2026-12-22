@@ -1,7 +1,7 @@
 // NOIZE (NINE HANDS | DSP) : moteur. C++17 pur, sans dependance, aucune allocation apres prepare().
 // Structure identifiee sur des enregistrements (sons purs, impulsions, bruit) :
 //   entree -> gate -> boucle SPEED -> transposeur a deux tetes de lecture (fenetre sinus, puissance constante) -> blend -> sortie
-//   SPEED : boucle de 6 ms en phase inversee ; la meme commande regle la vitesse d'un LFO sinus (0,05 a 8 Hz)
+//   SPEED : boucle de 6 ms en phase inversee ; la meme commande regle la vitesse d'un LFO triangle (0,05 a 8 Hz)
 //   CHAOS : profondeur de ce LFO, et point de lecture de chaque tete tire au hasard a chaque grain puis rejoint en douceur
 //   PANIC : deux voix de plus, jusqu'a +350 et -250 cents autour de l'octave (rien d'aleatoire)
 //   Tirages independants a gauche et a droite ; LFO en phase.
@@ -40,12 +40,12 @@ struct Tune
     double windowMs = 47.9140;                        // duree lue par une tete ; les deux tetes sont decalees d'une demi-fenetre
     double delayMs = 5.93;                            // retard minimal de lecture
     // CHAOS : a chaque depart de grain, le point de lecture de la tete vise un nouveau retard tire entre 0 et jitMs, rejoint en douceur
-    double jitMs = 21.0, jitTau = 13.0, jitTau2 = 0.25;   // etendue (ms), constante de temps (ms, a +1 octave), part de cette constante qui suit la cadence des grains
-    double jitStep = 1.2;                             // petites corrections en cours de grain (ms)
-    // SPEED : boucle courte en phase inversee, dont le retard est balaye par un LFO sinus
+    double jitMs = 22.0, jitTau = 15.5, jitTau2 = 0.25;   // etendue (ms), constante de temps (ms, a +1 octave), part de cette constante qui suit la cadence des grains
+    double jitStep = 0.0;                             // petites corrections en cours de grain (ms)
+    // SPEED : boucle courte en phase inversee, dont le retard est balaye par un LFO triangle
     double fbMs = 6.0246, fbMax = 0.952, fbLevel = 0.2, fbSoft = 0.5;   // retard, reinjection (x carre), baisse de niveau (x carre)
     double lfoMin = 0.05, lfoMax = 8.0;               // Hz, loi en x carre
-    double lfoMs = 2.94, lfoFall = 0.5;                // profondeur (ms, CHAOS a fond), part perdue quand SPEED monte (x carre)
+    double lfoMs = 3.6, lfoFall = 0.5;                // profondeur (ms, CHAOS a fond), part perdue quand SPEED monte (x carre)
     // PANIC : deux voix de plus, une au-dessus et une au-dessous de l'octave
     double upCents = 350.0, downCents = -250.0;
     double sideMix = 0.77, mainDip = 0.23, panLevel = 0.2;
@@ -286,7 +286,7 @@ public:
     float loop (float in)
     {
         lfo += lfoInc; if (lfo >= 1.0) lfo -= 1.0;
-        const double d = std::min ((double) kFb - 8.0, std::max (4.0, loopN + lfoDepth * std::sin (2.0 * kPi * lfo))), i0 = std::floor (d), t = d - i0;
+        const double d = std::min ((double) kFb - 8.0, std::max (4.0, loopN + lfoDepth * (lfo < 0.25 ? 4.0 * lfo : lfo < 0.75 ? 2.0 - 4.0 * lfo : 4.0 * lfo - 4.0))), i0 = std::floor (d), t = d - i0;
         auto at = [&] (int k) { return (double) fb[(size_t) ((fbPos - (int) i0 - k) & (kFb - 1))]; };
         const double a = at (-1), b = at (0), e = at (1), h = at (2);
         const double cub = b + 0.5 * t * (e - a + t * (2 * a - 5 * b + 4 * e - h + t * (3 * (b - e) + h - a))), lin = b + t * (e - b);
@@ -317,7 +317,7 @@ public:
         for (int c = 0; c < 2; ++c) { ch[c].prepare (fs, seed + 17u * (uint32_t) c, tune); ch[c].main.base = ch[c].second.base = tune.delayMs * 0.001 * fs; roll[c].prepare (fs); }
         bothG = 0;
         for (auto* s : { &sIn, &sOut, &sBlend, &sPanic, &sChaos, &sSpeed, &sSub }) { s->prepare (fs, 25.0); s->snap (0); }
-        sBlend.prepare (fs, 18.0); sOut.prepare (fs, 80.0); sIn.prepare (fs, 40.0); first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
+        sBlend.prepare (fs, 18.0); sOut.prepare (fs, 65.0); sIn.prepare (fs, 52.0); first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
         envK = (float) std::exp (-1000.0 / (tune.gateEnvMs * fs)); wetUp = (float) (1.0 / (0.003 * fs)); wetDn = (float) (1.0 / (0.002 * fs));
         gUp = (float) (1.0 - std::exp (-1.0 / (0.0015 * fs))); gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * fs)));
         gateRelK = 1; holdN = (int) (tune.gateHoldMs * 0.001 * fs); gFloor = dbToGain ((float) tune.gateFloorDb); rest = dbToGain ((float) tune.restDb);
@@ -331,10 +331,9 @@ public:
         const float in = dbToGain (p.inputDb), out = dbToGain (p.outputDb);
         if (first) { sIn.snap (in); sOut.snap (out); sBlend.snap (p.blend); sPanic.snap (p.panic); sChaos.snap (p.chaos); sSpeed.snap (p.speed); sSub.snap (p.sub); first = false; }
         const double target = p.octave == 2 ? 24.0 : p.octave == 1 ? 12.0 : 0.0;
-        // seuil reel : -93,1 dB a -91,6 dB de course (affiche : -90 a 0 dB)
-        // au-dela de 75 % de course, le seuil monte un peu plus vite
-        const float gx = (p.gateDb + 90.0f) / 90.0f, gk = std::clamp ((gx - 0.75f) / 0.05f, 0.0f, 1.0f);
-        const bool gateOn = p.gateDb > -89.5f; const float thr = dbToGain (-93.14f + 91.63f * gx + 2.5f * gk * gk);
+        // seuil : -90,2 dB + 91,6 dB de course (affiche : -90 a 0 dB)
+        const float gx = (p.gateDb + 90.0f) / 90.0f;
+        const bool gateOn = p.gateDb > -89.5f; const float thr = dbToGain (-90.24f + 91.63f * gx);
         for (int i = 0; i < n; ++i)
         {
             const float gi = sIn.tick (in), go = sOut.tick (out), bl = sBlend.tick (p.blend);

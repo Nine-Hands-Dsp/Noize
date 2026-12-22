@@ -91,4 +91,4 @@ if __name__ == '__main__':
     _, refl, sz, br = pc.footswitch_sprite(FLAT, 4, pad=1.9); a = refl.copy(); yy, xx = np.mgrid[0:a.shape[0], 0:a.shape[1]].astype(np.float32); n = a.shape[0]
     rr = np.hypot(xx - n / 2, yy - n / 2) / 4; src = np.asarray(Image.open(os.path.join(ROOT, 'assets', 'kit', 'footswitch_photo.png')).convert('RGBA')).astype(np.float32)
     k = FLAT * 4 / pc.FS_FLATS_PX; rgb, al = pc._place(src, pc.FS_C, k, n); fall = np.clip(1 - (rr - br) / (FLAT * .62 - br), 0, 1) ** 1.4 * (rr > br * 1.02)
-    Image.fromarray(np.dstack([np.full((n, n), 255.), np.full((n, n), 52.), np.full((n, n), 42.), al * fall * (.35 + .65 * rgb.mean(2) / 255) * 255 * .6]).astype(np.uint8), 'RGBA').save(os.path.join(A, 'fs_refl.png')); print('fs', sz, br)
+    Image.fromarray(np.dstack([np.full((n, n), 215.), np.full((n, n), 226.), np.full((n, n), 33.), al * fall * (.35 + .65 * rgb.mean(2) / 255) * 255 * .6]).astype(np.uint8), 'RGBA').save(os.path.join(A, 'fs_refl.png')); print('fs', sz, br)
