@@ -1,5 +1,13 @@
 # Changelog Noize
 
+## 2.0.0 (22/12/2026)
+Moteur réécrit d'après 43 enregistrements de The Noise faits dans REAPER sur des sons purs, des impulsions et du bruit. Le son des presets change, surtout avec Panic.
+- Panic : ce n'est pas une variation au hasard. Il ajoute deux voix autour de l'octave, l'une jusqu'à +350 cents, l'autre jusqu'à -250 cents. Leur niveau et leur désaccord montent avec le potard.
+- Speed : règle deux choses à la fois, la résonance de la boucle de 6 ms (0,95 x course²) et la vitesse d'un LFO qui balaie cette boucle (de 0,05 à 8 Hz).
+- Chaos : règle la profondeur de ce LFO, et décale le point de lecture de chaque grain (jusqu'à 21 ms), rejoint en douceur. Les coups de hauteur viennent de là.
+- Transposition : anti-repliement plus raide et retard réduit de 0,9 ms, comme The Noise.
+- Réglages cachés : Cal Panic dose les voix de Panic, Cal Panic Rate leur désaccord, Cal Kick 2 la douceur de Chaos.
+
 ## 1.9.0 (22/12/2026)
 - Panic : la hauteur bouge maintenant sur un bruit coupé net vers 140 Hz, identique pour les deux têtes de lecture. Avec Chaos à mi-course et Panic à 80 %, la distorsion passe de -59 à -66 dB (-64 sur The Noise) et la vitesse des variations de 101 à 134 par seconde (155 sur The Noise).
 - Chaos : plage réduite de 192 à 181 cents.
