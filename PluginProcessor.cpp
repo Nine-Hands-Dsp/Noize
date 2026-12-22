@@ -23,12 +23,14 @@ const std::vector<NoizePreset>& NoizeProcessor::factoryPresets()
 
 const char* NoizeProcessor::id (int i)
 {
-    static const char* s[] = { "panic", "chaos", "speed", "rise", "input", "gate", "blend", "output", "mode", "oct1", "oct2", "midiFs" };
+    static const char* s[] = { "panic", "chaos", "speed", "rise", "input", "gate", "blend", "output", "mode", "oct1", "oct2", "midiFs",
+                               "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel" };
     return s[jlimit (0, (int) numParams - 1, i)];
 }
 const char* NoizeProcessor::label (int i)
 {
-    static const char* s[] = { "Panic", "Chaos", "Speed", "Rise", "Input", "Gate", "Blend", "Output", "Hold / Latch", "+1 Octave", "+2 Octave", "MIDI Footswitch" };
+    static const char* s[] = { "Panic", "Chaos", "Speed", "Rise", "Input", "Gate", "Blend", "Output", "Hold / Latch", "+1 Octave", "+2 Octave", "MIDI Footswitch",
+                               "Cal Panic", "Cal Panic Rate", "Cal Chaos", "Cal Speed", "Cal Loop", "Cal Kick 2", "Cal Wet", "Cal Gate Release" };
     return s[jlimit (0, (int) numParams - 1, i)];
 }
 
@@ -60,6 +62,18 @@ AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pOct1), 1 }, label (pOct1), false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pOct2), 1 }, label (pOct2), false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pMidiFs), 1 }, label (pMidiFs), StringArray { "Latching (127 / 0)", "Momentary (toggle)" }, 0));
+    // etalonnage : facteurs multiplicatifs (x1.00 = Noize tel que livre), milieu de course = x1.00
+    auto fac = [] (float lo, float hi) { NormalisableRange<float> r (lo, hi); r.setSkewForCentre (1.0f); return r; };
+    auto xs = [] (float v, int) { return "x" + String (v, 3); };
+    auto unx = [] (const String& s) { return s.trimCharactersAtStart ("xX ").getFloatValue(); };
+    flt (pCalPanic, fac (0.5f, 2.0f), 1.0f, xs, unx);
+    flt (pCalPanicRate, fac (0.5f, 2.0f), 1.0f, xs, unx);
+    flt (pCalChaos, fac (0.5f, 2.0f), 1.0f, xs, unx);
+    flt (pCalSpeed, fac (0.85f, 1.05f), 1.0f, xs, unx);
+    flt (pCalLoop, fac (0.7f, 1.4f), 1.0f, xs, unx);
+    flt (pCalKick2, fac (0.5f, 2.0f), 1.0f, xs, unx);
+    flt (pCalWet, { -3.0f, 3.0f }, 0.0f, [] (float v, int) { return (v > 0.004f ? "+" : "") + String (v, 2) + " dB"; }, num);
+    flt (pCalGateRel, fac (0.5f, 2.0f), 1.0f, xs, unx);
     return { p.begin(), p.end() };
 }
 
@@ -194,6 +208,8 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
             p.panic = v[pPanic]; p.chaos = v[pChaos]; p.speed = v[pSpeed]; p.riseMs = v[pRise];
             p.inputDb = v[pInput]; p.outputDb = v[pOutput]; p.gateDb = v[pGate]; p.blend = v[pBlend];
             p.octave = live (pOct2) > 0.5f ? 2 : live (pOct1) > 0.5f ? 1 : 0;
+            p.calPanic = live (pCalPanic); p.calPanicRate = live (pCalPanicRate); p.calChaos = live (pCalChaos); p.calSpeed = live (pCalSpeed);
+            p.calLoop = live (pCalLoop); p.calKick2 = live (pCalKick2); p.calWetDb = live (pCalWet); p.calGateRel = live (pCalGateRel);
             float* io[2] { buf.getWritePointer (0, from), nOut > 1 ? buf.getWritePointer (1, from) : nullptr };
             engine.process (io, nOut, m, p);
             from += m; len -= m; clock += m;

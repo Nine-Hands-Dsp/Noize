@@ -13,7 +13,10 @@ struct NoizePreset { const char* name; float panic, chaos, speed, rise, blend; }
 class NoizeProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
-    enum Id { pPanic, pChaos, pSpeed, pRise, pInput, pGate, pBlend, pOutput, pMode, pOct1, pOct2, pMidiFs, numParams };
+    enum Id { pPanic, pChaos, pSpeed, pRise, pInput, pGate, pBlend, pOutput, pMode, pOct1, pOct2, pMidiFs,
+              // reglages caches d'etalonnage (absents de la facade et des presets) : les regle pour coller
+              pCalPanic, pCalPanicRate, pCalChaos, pCalSpeed, pCalLoop, pCalKick2, pCalWet, pCalGateRel, numParams };
+    static constexpr int firstCal = pCalPanic;
     static constexpr int numKnobs = 8, numLearn = 11;         // commandes assignables : tout sauf pMidiFs
     static const char* id (int i);
     static const char* label (int i);
@@ -62,7 +65,7 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    static juce::StringArray notInPresets() { return { "oct1", "oct2", "mode", "midiFs" }; }
+    static juce::StringArray notInPresets() { return { "oct1", "oct2", "mode", "midiFs", "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel" }; }
     void timerCallback() override;
     void handleEvent (const juce::MidiMessage&);
     void queue (int i, float plainValue);
