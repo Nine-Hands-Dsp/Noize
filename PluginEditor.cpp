@@ -52,8 +52,7 @@ NoizeEditor::NoizeEditor (NoizeProcessor& p) : AudioProcessorEditor (p), proc (p
     for (int i = 0; i < NoizeProcessor::numParams; ++i) last[i] = proc.plain (i);
     glowPc = NineHandsGlow::percent ("Noize");
     shownMode = proc.isLatch() ? 1 : 0; serial = proc.presetSerial.load();
-    const int oct = proc.octaveNow();
-    ring[0] = oct == 1 ? 1.0f : 0.0f; ring[1] = oct == 2 ? 1.0f : 0.0f;
+    for (int i = 0; i < 2; ++i) ring[i] = proc.footOn (i) ? 1.0f : 0.0f;
 
     const double ar = (double) layout::frameW / layout::frameH;
     const int w0 = roundToInt (defaultH * ar), w1 = roundToInt (maxH * ar);
@@ -232,7 +231,7 @@ void NoizeEditor::capture (float sc)
 {
     forcedScale = sc; cacheW = 0; rebuildCaches();
     for (auto& kn : knobs) kn->prepareForCapture (sc);
-    const int o = proc.octaveNow(); ring[0] = o == 1 ? 1.0f : 0.0f; ring[1] = o == 2 ? 1.0f : 0.0f;
+    for (int i = 0; i < 2; ++i) ring[i] = proc.footOn (i) ? 1.0f : 0.0f;
     shownMode = proc.isLatch() ? 1 : 0; toggleMidUntil = 0;
 }
 
@@ -261,20 +260,26 @@ void NoizeEditor::timerCallback()
         if (loaded) continue;
         if (i < Pr::numKnobs)
         {
-            flash (String (Pr::label (i)) + "  " + proc.valueText (i));
+            const int sy = i == Pr::pRise ? roundToInt (proc.plain (Pr::pRiseSync)) : 0;
+            flash (sy > 0 ? "Rise  " + String (Pr::syncName (sy)) + "  (tempo)" : String (Pr::label (i)) + "  " + proc.valueText (i));
             const bool inFactory = i == Pr::pPanic || i == Pr::pChaos || i == Pr::pSpeed || i == Pr::pRise || i == Pr::pBlend;
             if (inFactory || proc.currentPreset.load() >= 100) proc.edited = true;
         }
         else if (i == Pr::pMode)  flash (v > 0.5f ? "Latch : press to toggle" : "Hold : on while pressed");
+        else if (i == Pr::pBoth)  flash (v > 0.5f ? "Both octaves : +1 and +2 mixed" : "Both octaves : +2 wins");
+        else if (i == Pr::pSound || i == Pr::pRiseSync || i == Pr::pSpeedSync || i == Pr::pSub)
+        {
+            flash (String (Pr::label (i)) + "  " + proc.valueText (i));
+            proc.edited = true;
+        }
     }
-    if (const int lt = proc.learnTarget.load(); lt >= 0) flash (String (CharPointer_UTF8 ("MIDI LEARN  \xc2\xb7  ")) + Pr::label (lt), 0.25);
-    if (const int li = proc.lastLearned.exchange (-1); li >= 0) flash (String (Pr::label (li)) + " = CC " + String (proc.ccMap[li].load()));
+    if (const int lt = proc.learnTarget.load(); lt >= 0) flash (String (CharPointer_UTF8 ("MIDI LEARN  \xc2\xb7  ")) + Pr::label (Pr::learnParam (lt)), 0.25);
+    if (const int li = proc.lastLearned.exchange (-1); li >= 0) flash (String (Pr::label (Pr::learnParam (li))) + " = CC " + String (proc.ccMap[li].load()));
     statusAlpha = now < statusUntil ? 1.0f : jmax (0.0f, statusAlpha - 0.12f);
     if (loaded) statusAlpha = 0.0f;
 
     // lumieres : fondus bornes sur la cible (jamais d'oscillation a l'arrivee)
-    const int oct = proc.octaveNow();
-    for (int i = 0; i < 2; ++i) { const float t = oct == i + 1 ? 1.0f : 0.0f; ring[i] = t > ring[i] ? jmin (t, ring[i] + 0.45f) : jmax (t, ring[i] - 0.28f); }
+    for (int i = 0; i < 2; ++i) { const float t = proc.footOn (i) ? 1.0f : 0.0f; ring[i] = t > ring[i] ? jmin (t, ring[i] + 0.45f) : jmax (t, ring[i] - 0.28f); }
     const int mode = proc.isLatch() ? 1 : 0;
     if (mode != shownMode) { shownMode = mode; toggleMidUntil = now + 55.0; }
 
@@ -374,8 +379,28 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
     addHeader (m, menuLnf.f, icoPedal, menuAccent, "Noize", "Chaotic octave shifter  v" + String (JucePlugin_VersionString));
     addPresetMenus (m);
     m.addSeparator();
+    {
+        const bool cl = proc.plain (Pr::pSound) > 0.5f;
+        PopupMenu so; NineHandsMenu::addItem (so, 400, "Original  (The Noise grain)", icoDot, true, ! cl); NineHandsMenu::addItem (so, 401, "Clean  (smooth octave)", icoDot, true, cl);
+        m.addSubMenu ("Sound", so);
+        PopupMenu ri, sp; const int rs = roundToInt (proc.plain (Pr::pRiseSync)), ss = roundToInt (proc.plain (Pr::pSpeedSync));
+        for (int i = 0; i < Pr::numSync; ++i)
+        {
+            NineHandsMenu::addItem (ri, 410 + i, i == 0 ? String ("Free  (RISE knob)") : String (Pr::syncName (i)), icoDot, true, rs == i);
+            NineHandsMenu::addItem (sp, 420 + i, i == 0 ? String ("Free  (SPEED knob)") : String (Pr::syncName (i)), icoDot, true, ss == i);
+            if (i == 0) { ri.addSeparator(); sp.addSeparator(); }
+        }
+        m.addSubMenu ("Rise timing", ri); m.addSubMenu ("Speed sweep timing", sp);
+        PopupMenu su; const int now = roundToInt (proc.plain (Pr::pSub) * 100.0f);
+        for (int i = 0; i <= 4; ++i) NineHandsMenu::addItem (su, 430 + i, i == 0 ? String ("Off") : String (i * 25) + " %", icoDot, true, now == i * 25);
+        m.addSubMenu ("Sub octave (-1)", su);
+        PopupMenu bo; const bool both = proc.isBoth();
+        NineHandsMenu::addItem (bo, 440, "+2 wins", icoSwitch, true, ! both); NineHandsMenu::addItem (bo, 441, "Mix +1 and +2", icoSwitch, true, both);
+        m.addSubMenu ("Both footswitches on", bo);
+    }
+    m.addSeparator();
     PopupMenu midi; midi.addSectionHeader ("MIDI Learn");
-    for (int i = 0; i < Pr::numLearn; ++i) NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (Pr::label (i)) + "  (" + cc (i) + ")", i < Pr::numKnobs ? icoMidi : icoSwitch, true, lt == i);
+    for (int i = 0; i < Pr::numLearn; ++i) NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (Pr::label (Pr::learnParam (i))) + "  (" + cc (i) + ")", i < Pr::numKnobs ? icoMidi : icoSwitch, true, lt == i);
     midi.addSeparator();
     midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
     midi.addItem (1201, "Clear all MIDI assignments");
@@ -405,9 +430,18 @@ void NoizeEditor::handleMenu (int r)
     if (r >= 100 && r < 200) { proc.setCurrentProgram (r - 100); proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true)); }
     else if (r > 200 && r < 300) proc.loadUser (r - 200);
     else if (r > 300 && r < 400) { if (proc.saveUser (r - 300)) flash ("Saved  User " + String (r - 300)); }
+    else if (r == 400 || r == 401) proc.setPlain (Pr::pSound, (float) (r - 400));
+    else if (r >= 410 && r < 410 + Pr::numSync) proc.setPlain (Pr::pRiseSync, (float) (r - 410));
+    else if (r >= 420 && r < 420 + Pr::numSync) proc.setPlain (Pr::pSpeedSync, (float) (r - 420));
+    else if (r >= 430 && r <= 434) proc.setPlain (Pr::pSub, 0.25f * (float) (r - 430));
+    else if (r == 440 || r == 441)
+    {
+        proc.setPlain (Pr::pBoth, (float) (r - 440));
+        if (r == 440 && proc.isLatch() && proc.plain (Pr::pOct1) > 0.5f && proc.plain (Pr::pOct2) > 0.5f) proc.setPlain (Pr::pOct1, 0.0f);     // pas de +1 cache derriere +2
+    }
     else if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) proc.setPlain (Pr::pMidiFs, r == NineHandsWindow::idMomentary ? 1.0f : 0.0f);
     else if (r >= 1000 && r < 1000 + Pr::numLearn) proc.learnTarget = proc.learnTarget.load() == r - 1000 ? -1 : r - 1000;
-    else if (r >= 1100 && r < 1100 + Pr::numLearn) { proc.ccMap[r - 1100] = -1; flash (String (Pr::label (r - 1100)) + "  MIDI cleared"); }
+    else if (r >= 1100 && r < 1100 + Pr::numLearn) { proc.ccMap[r - 1100] = -1; flash (String (Pr::label (Pr::learnParam (r - 1100))) + "  MIDI cleared"); }
     else if (r == 1200) proc.learnTarget = -1;
     else if (r == 1201) { proc.learnTarget = -1; proc.clearMidi(); flash ("All MIDI cleared"); }
 }
