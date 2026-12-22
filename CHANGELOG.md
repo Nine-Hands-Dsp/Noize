@@ -1,5 +1,10 @@
 # Changelog Noize
 
+## 1.4.0 (22/12/2026)
+- +2 Octave : le coup de hauteur au début de chaque grain de Chaos est cinq fois plus fort et plus bref (3 ms au lieu de 10,4). Il redonne le grave que The Noise produit à +2 octaves dès que Chaos est actif (40 à 100 Hz et vers 250 Hz) : écart de timbre à +2 réduit de 2,7 à 1,3 dB sur les mesures de Klone.
+- Chaos à +2 : décalage moyen vers le grave ramené de 12 à 8 cents.
+- +1 Octave inchangé.
+
 ## 1.3.0 (22/12/2026)
 - Corrections tirées de la comparaison Klone du 22/12 (Noize 1.2.0 et The Noise aux mêmes positions, Panic et Chaos mesurés à +2 octaves).
 - Panic : la partie commune du tremblement agit maintenant après la boucle de Speed. Les résonances de Speed ne tirent plus vers le grave la hauteur qui tremble (jusqu'à −36 cents avec Speed et Panic hauts).
