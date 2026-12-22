@@ -105,6 +105,21 @@ void NoizeEditor::resized()
     for (int i = 0; i < NoizeProcessor::numKnobs; ++i)
         knobs[i]->setBounds (around (layout::knobPos[i] * k(), 2.0f * layout::knobR (i) * layout::knobSprite * k()).toNearestInt());
     resizeSettle = 4;
+    placeArpEditor();
+}
+void NoizeEditor::placeArpEditor()
+{
+    if (arpEditor != nullptr) arpEditor->setBounds ((Rectangle<float> (ArpEditor::W, ArpEditor::H).withCentre ({ layout::cx, 312.0f }) * k()).toNearestInt());
+}
+void NoizeEditor::openArpEditor (bool open)
+{
+    if (! open) { arpEditor.reset(); repaint(); return; }
+    proc.setPlain (NoizeProcessor::pArpPattern, (float) noize::arpCustom); proc.setPlain (NoizeProcessor::pArp, 1.0f);
+    if (arpEditor != nullptr) return;
+    arpEditor = std::make_unique<ArpEditor> (proc, menuLnf);
+    arpEditor->onClose = [s = Component::SafePointer<NoizeEditor> (this)] { MessageManager::callAsync ([s] { if (s != nullptr) s->openArpEditor (false); }); };
+    arpEditor->onMessage = [this] (const String& t) { flash (t); };
+    addAndMakeVisible (*arpEditor); placeArpEditor();
 }
 void NoizeEditor::setWindowHeight (int h)
 {
@@ -201,22 +216,21 @@ void NoizeEditor::drawArp (Graphics& g)
 {
     using Pr = NoizeProcessor; using namespace layout;
     const bool on = proc.plain (Pr::pArp) > 0.5f; const int step = on ? proc.arpStep.load() : -1;
-    const auto& pat = noize::arpPattern (roundToInt (proc.plain (Pr::pArpPattern))); const int o = proc.octaveNow() == 2 ? 1 : 0, n = pat.n[o];
+    const int pt = roundToInt (proc.plain (Pr::pArpPattern)), o = proc.octaveNow() == 2 ? 1 : 0; const bool own = pt >= noize::arpCustom;
+    const auto& pat = noize::arpPattern (pt); const int n = own ? jlimit (1, Pr::arpMax, proc.arpLen.load()) : pat.n[o];
     Graphics::ScopedSaveState ss (g);
-    const float x0 = arpPos.x - 80.0f, y = arpPos.y;
-    g.setColour (acid.withAlpha (on ? 1.0f : hover == Hit::arp ? 0.75f : 0.42f));
-    g.fillPath (textPath (medium, "ARP", { on ? x0 + 17.0f : arpPos.x, y }, 13.0f, 0.20f));
+    const float x0 = arpPos.x - 95.0f, y = arpPos.y;
+    g.setColour (acid.withAlpha (on ? 1.0f : hover == Hit::arp ? 0.8f : 0.5f));
+    g.fillPath (textPath (medium, "ARP", { on ? x0 + 24.0f : arpPos.x, y }, 18.0f, 0.18f));
     if (! on) return;
-    const float sx = x0 + 48.0f, w = 112.0f / (float) n, dash = jmin (16.0f, w - 5.0f);
+    const float sx = x0 + 64.0f, w = 126.0f / (float) n, dash = jmin (17.0f, w - (n > 8 ? 2.5f : 5.0f));
+    int lo = 0, hi = o == 1 ? 24 : 12;
+    if (own) { hi = 12; for (int i = 0; i < n; ++i) if (const int v = proc.arpSteps[i].load(); v != noize::kArpRest) { lo = jmin (lo, v); hi = jmax (hi, v); } }
     for (int i = 0; i < n; ++i)
     {
-        float st = (float) pat.step[o][i];
-        if (roundToInt (proc.plain (Pr::pArpPattern)) >= noize::firstRandomArp)         // au hasard : la portee montre les notes vraiment tirees
-        {
-            st = step >= 0 ? proc.arpNotes[i].load (std::memory_order_relaxed) : -99.0f;
-            if (st < -90.0f) st = o == 1 ? 12.0f : 6.0f;
-        }
-        const float yy = y + 7.0f - 14.0f * jlimit (-0.25f, 1.0f, st / (o == 1 ? 24.0f : 12.0f));
+        const int v = own ? proc.arpSteps[i].load() : pat.step[o][i];
+        if (v == noize::kArpRest) { g.setColour (acid.withAlpha (i == step ? 0.6f : 0.22f)); g.fillEllipse (Rectangle<float> (2.6f, 2.6f).withCentre ({ sx + w * (float) i + dash * 0.5f, y })); continue; }
+        const float yy = y + 8.0f - 16.0f * (float) (v - lo) / (float) (hi - lo);
         g.setColour ((i == step ? Colour (0xfff8ffb8) : acid).withAlpha (i == step ? 1.0f : 0.5f));
         g.fillRoundedRectangle (sx + w * (float) i, yy - 1.4f, dash, 2.8f, 1.4f);
     }
@@ -302,7 +316,7 @@ void NoizeEditor::timerCallback()
         }
         else if (i == Pr::pArp || i == Pr::pArpPattern || i == Pr::pArpRate)
         {
-            flash (i == Pr::pArp ? (v > 0.5f ? "Arp  On  " + String (CharPointer_UTF8 ("\xc2\xb7  ")) + proc.valueText (Pr::pArpPattern) + "  " + proc.valueText (Pr::pArpRate) : String ("Arp  Off")) : "Arp  " + proc.valueText (i));
+            flash (i == Pr::pArp ? (v > 0.5f ? "Arp  On  " + String (CharPointer_UTF8 ("\xc2\xb7  ")) + proc.valueText (Pr::pArpPattern) + "  " + proc.valueText (Pr::pArpRate) : String ("Arp  Off")) : "Arp  " + (i == Pr::pArpPattern && v > noize::arpCustom - 0.5f ? (proc.arpName.isNotEmpty() ? proc.arpName : String ("My pattern")) : proc.valueText (i)));
             proc.edited = true;
         }
         else if (i == Pr::pChannels) flash (v > 0.5f ? "Channels : stereo" : "Channels : mono");
@@ -328,7 +342,8 @@ void NoizeEditor::timerCallback()
     drawnFoot = footDown;
     const bool moving = now < toggleMidUntil;
     if (moving != drawnMoving || shownMode != drawnMode) { drawnMoving = moving; drawnMode = shownMode; askRepaint (around (layout::togglePos, layout::toggleS)); }
-    const int ak = (proc.plain (NoizeProcessor::pArp) > 0.5f ? 1000 + proc.arpStep.load() : 0) + 100 * roundToInt (proc.plain (NoizeProcessor::pArpPattern)) + (proc.octaveNow() == 2 ? 50 : 0) + (hover == Hit::arp ? 25 : 0);
+    if (arpEditor != nullptr) arpEditor->tick();
+    const String ak = String ((proc.plain (NoizeProcessor::pArp) > 0.5f ? 1000 + proc.arpStep.load() : 0) + 100 * roundToInt (proc.plain (NoizeProcessor::pArpPattern)) + (proc.octaveNow() == 2 ? 50 : 0) + (hover == Hit::arp ? 25 : 0)) + (roundToInt (proc.plain (NoizeProcessor::pArpPattern)) == noize::arpCustom ? proc.arpText() : String());
     if (ak != drawnArpKey) { drawnArpKey = ak; askRepaint (Rectangle<float> (layout::arpW, layout::arpH).withCentre (layout::arpPos)); }
     const auto name = proc.presetName();
     if (std::abs (statusAlpha - drawnAlpha) > 0.002f || status != drawnStatus || name != drawnPreset || hover != drawnHover)
@@ -410,12 +425,13 @@ void NoizeEditor::addArpItems (PopupMenu& a)
     const int pt = roundToInt (proc.plain (Pr::pArpPattern)), rt = roundToInt (proc.plain (Pr::pArpRate)); const bool on = proc.plain (Pr::pArp) > 0.5f;
     NineHandsMenu::addItem (a, 460, "Off", icoDot, true, ! on); NineHandsMenu::addItem (a, 461, "On", icoDot, true, on);
     a.addSeparator();
-    static const char* more[] { "", "", "", "", "", "  (notes of a chord)", "  (any note)", "  (any note, any length)", "  (out of tune, slides, no tempo)" };
-    for (int i = 0; i < noize::numArpPatterns; ++i)
-    {
-        if (i == noize::firstRandomArp) a.addSeparator();
-        NineHandsMenu::addItem (a, 470 + i, String (noize::arpPattern (i).name) + more[i], icoDot, true, pt == i);
-    }
+    for (int i = 0; i < noize::numArpPatterns; ++i) NineHandsMenu::addItem (a, 470 + i, noize::arpPattern (i).name, icoDot, true, pt == i);
+    a.addSeparator();
+    NineHandsMenu::addItem (a, 475, "My pattern" + (proc.arpName.isNotEmpty() ? ":  " + proc.arpName : String()), icoDot, true, pt == noize::arpCustom);
+    NineHandsMenu::addItem (a, 476, "Edit my pattern", icoSettings, true);
+    const auto names = proc.arpNames(); PopupMenu lo, de;
+    for (int i = 0; i < jmin (90, names.size()); ++i) { NineHandsMenu::addItem (lo, 600 + i, names[i], icoDot, true, pt == noize::arpCustom && names[i] == proc.arpName); NineHandsMenu::addItem (de, 700 + i, names[i], icoClear, true); }
+    a.addSubMenu ("Load pattern", lo, ! names.isEmpty()); a.addSubMenu ("Delete pattern", de, ! names.isEmpty());
     a.addSeparator();
     static const int order[] { 0, 6, 1, 2, 3, 4, 5 };
     for (int i : order) NineHandsMenu::addItem (a, 480 + i, Pr::arpRateName (i), icoDot, true, rt == i);
@@ -502,7 +518,10 @@ void NoizeEditor::handleMenu (int r)
     else if (r == 400 || r == 401) proc.setPlain (Pr::pSound, (float) (r - 400));
     else if (r >= 410 && r < 410 + Pr::numRise) proc.setRiseTiming (r - 410);
     else if (r == 460 || r == 461) proc.setPlain (Pr::pArp, (float) (r - 460));
-    else if (r >= 470 && r < 470 + noize::numArpPatterns) { proc.setPlain (Pr::pArpPattern, (float) (r - 470)); if (proc.plain (Pr::pArp) < 0.5f) proc.setPlain (Pr::pArp, 1.0f); }
+    else if (r == 476) openArpEditor (true);
+    else if (r >= 600 && r < 700) { if (const auto n = proc.arpNames(); r - 600 < n.size() && proc.loadArp (n[r - 600])) { proc.setPlain (Pr::pArpPattern, (float) noize::arpCustom); proc.setPlain (Pr::pArp, 1.0f); flash ("Arp  " + n[r - 600]); } }
+    else if (r >= 700 && r < 800) { if (const auto n = proc.arpNames(); r - 700 < n.size() && proc.deleteArp (n[r - 700])) flash ("Deleted  " + n[r - 700]); }
+    else if (r >= 470 && r <= 470 + noize::arpCustom) { proc.setPlain (Pr::pArpPattern, (float) (r - 470)); if (proc.plain (Pr::pArp) < 0.5f) proc.setPlain (Pr::pArp, 1.0f); }
     else if (r >= 480 && r < 480 + Pr::numArpRates) proc.setPlain (Pr::pArpRate, (float) (r - 480));
     else if (r == 450 || r == 451) proc.setPlain (Pr::pChannels, r == 450 ? 1.0f : 0.0f);
     else if (r >= 420 && r < 420 + Pr::numSync) proc.setPlain (Pr::pSpeedSync, (float) (r - 420));

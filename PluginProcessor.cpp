@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "NineHandsUserPresets.h"
+#include "NineHandsFolder.h"
 using namespace juce;
 
 const std::vector<NoizePreset>& NoizeProcessor::factoryPresets()
@@ -113,7 +114,7 @@ AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pBoth), 1 }, label (pBoth), false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pRiseRhythm), 1 }, label (pRiseRhythm), StringArray { "0/0", "1/16", "1/8", "1/4", "1/2", "3/4", "1/1", "2/1" }, 2));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pChannels), 1 }, label (pChannels), StringArray { "Mono", "Stereo" }, 1));
-    StringArray pats, rates; for (int i = 0; i < noize::numArpPatterns; ++i) pats.add (noize::arpPattern (i).name); for (int i = 0; i < numArpRates; ++i) rates.add (arpRateName (i));
+    StringArray pats, rates; for (int i = 0; i < noize::numArpPatterns; ++i) pats.add (noize::arpPattern (i).name); pats.add ("Custom"); for (int i = 0; i < numArpRates; ++i) rates.add (arpRateName (i));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pArp), 1 }, label (pArp), false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pArpPattern), 1 }, label (pArpPattern), pats, 2));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pArpRate), 1 }, label (pArpRate), rates, 3));
@@ -126,6 +127,7 @@ NoizeProcessor::NoizeProcessor()
 {
     for (int i = 0; i < numParams; ++i) { raw[i] = apvts.getRawParameterValue (id (i)); prm[i] = apvts.getParameter (id (i)); pending[i] = 0.0f; pendingSet[i] = false; }
     clearMidi();
+    setArp ("0 12 7 12", "");
     startTimerHz (60);
 }
 
@@ -274,7 +276,7 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
                 const double beats = syncBeats (q); p.lfoHz = (float) (bpm / (60.0 * beats));
                 if (ppq >= 0.0) { const double c = (ppq + from * bpm / (60.0 * sr)) / beats; p.lfoPhase = (float) (c - std::floor (c)); }
             }
-            p.arp = live (pArp) > 0.5f; p.arpPattern = roundToInt (live (pArpPattern));
+            p.arp = live (pArp) > 0.5f; p.arpPattern = roundToInt (live (pArpPattern)); p.arpLen = arpLen.load (std::memory_order_relaxed); for (int k = 0; k < arpMax; ++k) p.arpSteps[k] = arpSteps[k].load (std::memory_order_relaxed);
             { const double beats = arpBeats(); p.arpStepMs = beats * 60000.0 / bpm; p.arpPos = ppq >= 0.0 ? (ppq + from * bpm / (60.0 * sr)) / beats : -1.0; }
             p.octave = live (pOct2) > 0.5f ? 2 : live (pOct1) > 0.5f ? 1 : 0;
             p.calPanic = live (pCalPanic); p.calPanicRate = live (pCalPanicRate); p.calChaos = live (pCalChaos); p.calSpeed = live (pCalSpeed);
@@ -295,7 +297,6 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
         if (meta.numBytes <= 3) handleEvent (meta.getMessage());
     }
     render (pos, n - pos);
-    for (int i = 0; i < 8; ++i) arpNotes[i].store (engine.arpNotes[i], std::memory_order_relaxed);
     arpStep.store (engine.arpStep(), std::memory_order_relaxed);
     midi.clear();
 }
@@ -317,6 +318,49 @@ void NoizeProcessor::pressFoot (int which, bool down)
     setPlain (me, on ? 1.0f : 0.0f);
 }
 
+//============================================================================== motif personnel de l'arpegiateur
+String NoizeProcessor::arpText() const
+{
+    String s; const int n = jlimit (1, arpMax, arpLen.load());
+    for (int i = 0; i < n; ++i) { const int v = arpSteps[i].load(); s << (i > 0 ? " " : "") << (v == noize::kArpRest ? String ("-") : String (v)); }
+    return s;
+}
+void NoizeProcessor::setArp (const String& steps, const String& name)
+{
+    const auto t = StringArray::fromTokens (steps, " ", ""); const int n = jlimit (1, arpMax, t.size());
+    for (int i = 0; i < arpMax; ++i) arpSteps[i] = i >= t.size() ? 0 : t[i] == "-" ? noize::kArpRest : jlimit (-12, 24, t[i].getIntValue());
+    arpLen = n; arpName = name;
+}
+File NoizeProcessor::arpFile() { return File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile (nhd::folderName()).getChildFile ("Noize").getChildFile ("ArpPatterns.xml"); }
+static std::unique_ptr<XmlElement> readArps()
+{
+    auto x = XmlDocument::parse (NoizeProcessor::arpFile());
+    return x != nullptr && x->hasTagName ("ArpPatterns") ? std::move (x) : std::make_unique<XmlElement> ("ArpPatterns");
+}
+StringArray NoizeProcessor::arpNames() const { StringArray s; const auto x = readArps(); for (auto* e : x->getChildIterator()) s.add (e->getStringAttribute ("name")); s.sortNatural(); return s; }
+bool NoizeProcessor::saveArp (const String& name)
+{
+    // fichier present mais illisible : mis de cote plutot qu'ecrase
+    const auto f = arpFile(); if (f.existsAsFile() && XmlDocument::parse (f) == nullptr) f.moveFileTo (f.getNonexistentSibling());
+    f.getParentDirectory().createDirectory();
+    auto x = readArps(); if (auto* old = x->getChildByAttribute ("name", name)) x->removeChildElement (old, true);
+    auto* e = x->createNewChildElement ("Pattern"); e->setAttribute ("name", name); e->setAttribute ("steps", arpText());
+    if (! x->writeTo (f)) return false;
+    arpName = name; return true;
+}
+bool NoizeProcessor::loadArp (const String& name)
+{
+    auto x = readArps(); auto* e = x->getChildByAttribute ("name", name); if (e == nullptr) return false;
+    setArp (e->getStringAttribute ("steps"), name); edited = true; return true;
+}
+bool NoizeProcessor::deleteArp (const String& name)
+{
+    auto x = readArps(); auto* e = x->getChildByAttribute ("name", name); if (e == nullptr) return false;
+    x->removeChildElement (e, true); if (! x->writeTo (arpFile())) return false;
+    if (arpName == name) arpName = {};                                       // le motif reste a l'ecran, sans nom
+    return true;
+}
+
 //============================================================================== presets
 const String NoizeProcessor::getProgramName (int i) { return factoryPresets()[(size_t) jlimit (0, getNumPrograms() - 1, i)].name; }
 
@@ -335,6 +379,11 @@ static int riseFrom210 (int old) { return old <= 4 ? jmax (0, old) : jmin (8, ol
 bool NoizeProcessor::saveUser (int s)
 {
     if (! NineHandsUserPresets::save (*this, "Noize", s, notInPresets())) return false;
+    if (auto root = XmlDocument::parse (NineHandsUserPresets::file ("Noize")))                        // le motif personnel suit le preset
+    {
+        for (auto* e : root->getChildIterator()) if (e->getIntAttribute ("slot") == s) { e->setAttribute ("arpSteps", arpText()); e->setAttribute ("arpName", arpName); }
+        root->writeTo (NineHandsUserPresets::file ("Noize"));
+    }
     currentPreset = 100 + s; edited = false; ++presetSerial; return true;
 }
 bool NoizeProcessor::loadUser (int s)
@@ -346,6 +395,7 @@ bool NoizeProcessor::loadUser (int s)
             {
                 for (int i : { (int) pSound, (int) pRiseSync, (int) pSpeedSync, (int) pSub, (int) pArp })
                     if (! e->hasAttribute (id (i))) setPlain (i, 0.0f);
+                if (e->hasAttribute ("arpSteps")) setArp (e->getStringAttribute ("arpSteps"), e->getStringAttribute ("arpName"));
                 if (e->hasAttribute (id (pRiseSync)) && ! e->hasAttribute (id (pRiseRhythm))) setRiseTiming (riseFrom210 (roundToInt (e->getDoubleAttribute (id (pRiseSync)))));
             }
     currentPreset = 100 + s; edited = false; ++presetSerial; return true;
@@ -362,6 +412,7 @@ void NoizeProcessor::getStateInformation (MemoryBlock& dest)
     auto st = apvts.copyState();
     st.setProperty ("preset", currentPreset.load(), nullptr);
     st.setProperty ("edited", edited.load(), nullptr);
+    st.setProperty ("arpSteps", arpText(), nullptr); st.setProperty ("arpName", arpName, nullptr);
     for (int i = 0; i < numLearn; ++i) st.setProperty (String ("cc_") + id (learnParam (i)), ccMap[i].load(), nullptr);
     if (auto x = st.createXml()) copyXmlToBinary (*x, dest);
 }
@@ -372,6 +423,7 @@ void NoizeProcessor::setStateInformation (const void* data, int size)
     auto st = ValueTree::fromXml (*x);
     currentPreset = jlimit (0, 100 + NineHandsUserPresets::numSlots, (int) st.getProperty ("preset", 0));
     edited = (bool) st.getProperty ("edited", false);
+    if (st.hasProperty ("arpSteps")) setArp (st["arpSteps"].toString(), st["arpName"].toString());
     for (int i = 0; i < numLearn; ++i) ccMap[i] = jlimit (-1, 127, (int) st.getProperty (String ("cc_") + id (learnParam (i)), -1));
     const int oldRise = st.getChildWithProperty ("id", id (pRiseRhythm)).isValid() ? -1 : roundToInt ((float) st.getChildWithProperty ("id", id (pRiseSync)).getProperty ("value", 0.0f));
     apvts.replaceState (st);
