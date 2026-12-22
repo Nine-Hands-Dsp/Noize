@@ -1,5 +1,14 @@
 # Changelog Noize
 
+## 2.1.0 (22/12/2026)
+Cinq ajouts, tous dans le menu clic droit. Les projets existants gardent exactement leur son.
+- Sound : ORIGINAL garde un grain brut ; CLEAN cale chaque raccord sur la forme d'onde, l'octave ne tremble plus. PANIC, CHAOS et SPEED marchent dans les deux.
+- Rise timing : la montée vers l'octave dure de 1/16 à 4 mesures, au tempo du projet.
+- Speed sweep timing : le balayage de SPEED suit le tempo et la position dans le morceau.
+- Both footswitches on : au choix, +2 l'emporte (comme avant) ou +1 et +2 se mélangent.
+- Sub octave : une octave en dessous de la guitare, de 0 à 100 %, pendant l'effet. Assignable en MIDI.
+- Presets : Clean Octave passe en son CLEAN ; trois nouveaux presets, One Bar Riser, Tempo Wobble et Heavy Stack.
+
 ## 2.0.0 (22/12/2026)
 Moteur réécrit. Le son des presets change, surtout avec Panic.
 - Panic : ce n'est pas une variation au hasard. Il ajoute deux voix autour de l'octave, l'une jusqu'à +350 cents, l'autre jusqu'à -250 cents. Leur niveau et leur désaccord montent avec le potard.

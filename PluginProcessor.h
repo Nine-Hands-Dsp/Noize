@@ -8,16 +8,21 @@
 // NOIZE (NINE HANDS | DSP) : transposeur d'octave chaotique (+1 / +2), voir NoizeDSP.h.
 // Anti-gel v2 : aucun appel a l'hote ni recherche de parametre par nom depuis le thread audio.
 //==============================================================================
-struct NoizePreset { const char* name; float panic, chaos, speed, rise, blend; };   // 0..1, rise en ms
+struct NoizePreset { const char* name; float panic, chaos, speed, rise, blend; int sound = 0, riseSync = 0, speedSync = 0; float sub = 0; };   // 0..1, rise en ms
 
 class NoizeProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     enum Id { pPanic, pChaos, pSpeed, pRise, pInput, pGate, pBlend, pOutput, pMode, pOct1, pOct2, pMidiFs,
               // reglages caches d'etalonnage (absents de la facade et des presets) : les regle pour coller
-              pCalPanic, pCalPanicRate, pCalChaos, pCalSpeed, pCalLoop, pCalKick2, pCalWet, pCalGateRel, numParams };
+              pCalPanic, pCalPanicRate, pCalChaos, pCalSpeed, pCalLoop, pCalKick2, pCalWet, pCalGateRel,
+              // ajouts de la 2.1.0 (a la fin : les numeros des autres reglages ne bougent pas), neutres par defaut
+              pSound, pRiseSync, pSpeedSync, pSub, pBoth, numParams };
     static constexpr int firstCal = pCalPanic;
-    static constexpr int numKnobs = 8, numLearn = 11;         // commandes assignables : tout sauf pMidiFs
+    static constexpr int numKnobs = 8, numLearn = 12;         // commandes assignables : potards, inverseur, footswitchs, octave en dessous
+    static constexpr int learnParam (int j) { return j < pMidiFs ? j : (int) pSub; }
+    static constexpr int numSync = 8;                         // 0 = libre, puis 1/16 ... 4 mesures
+    static const char* syncName (int i);
     static const char* id (int i);
     static const char* label (int i);
 
@@ -53,6 +58,8 @@ public:
     float plain (int i) const { return raw[i]->load (std::memory_order_relaxed); }
     juce::String valueText (int i) const;
     bool isLatch() const { return plain (pMode) > 0.5f; }
+    bool isBoth() const { return plain (pBoth) > 0.5f; }
+    bool footOn (int i) const { const bool a = plain (pOct1) > 0.5f, b = plain (pOct2) > 0.5f; return i == 1 ? b : a && (! b || isBoth()); }
     int octaveNow() const { return plain (pOct2) > 0.5f ? 2 : plain (pOct1) > 0.5f ? 1 : 0; }
     void pressFoot (int which, bool down);                    // footswitch de la facade (0 = +1, 1 = +2)
     void clearMidi() { for (auto& c : ccMap) c = -1; }
@@ -65,7 +72,7 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    static juce::StringArray notInPresets() { return { "oct1", "oct2", "mode", "midiFs", "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel" }; }
+    static juce::StringArray notInPresets() { return { "oct1", "oct2", "mode", "midiFs", "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel", "both" }; }
     void timerCallback() override;
     void handleEvent (const juce::MidiMessage&);
     void queue (int i, float plainValue);
@@ -79,6 +86,8 @@ private:
 
     // pedale d'expression : rampe entre deux CC, course apprise automatiquement
     struct Ramp { bool active = false; float value = 0, target = 0, step = 0, lo = 1, hi = 0; int left = 0, msb = -1; juce::int64 last = 0; } ramps[numKnobs];
+    double bpm = 120.0, barBeats = 4.0;
+    double syncBeats (int i) const { static const double b[] { 0, 0.25, 0.5, 1, 2 }; return i <= 4 ? b[juce::jmax (0, i)] : barBeats * (1 << (i - 5)); }
     int prevCC[2] {};
     juce::int64 clock = 0;
     double sr = 48000;

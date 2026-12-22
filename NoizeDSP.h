@@ -26,6 +26,11 @@ struct Params
     float blend = 1.0f;                               // 0..1
     int   octave = 0;                                 // 0 = repos, 1 ou 2
     // etalonnage (reglages caches, 1 = valeurs de Tune) : niveau et desaccord des voix de PANIC, CHAOS, reinjection SPEED, retard de la boucle, constante de temps de CHAOS, niveau traite (dB), fermeture du gate
+    // ajouts a l'original (tous neutres par defaut)
+    bool  clean = false;                              // raccords cales sur la forme d'onde : octave sans tremblement
+    bool  both = false, bothReady = false;            // avec octave = 2 : +1 en plus ; bothReady : memoire du +1 tenue prete
+    float sub = 0.0f;                                 // 0..1 : octave en dessous, pendant l'effet
+    float lfoHz = 0.0f, lfoPhase = -1.0f;             // balayage de SPEED cale sur le tempo (0 = libre), phase de l'hote (-1 = inconnue)
     float calPanic = 1, calPanicRate = 1, calChaos = 1, calSpeed = 1, calLoop = 1, calKick2 = 1, calWetDb = 0, calGateRel = 1;
 };
 
@@ -96,38 +101,186 @@ struct Rolloff
     float tick (float x) { y = a * ((1.0 - z) * x + z * x1) + (1.0 - a) * y; x1 = x; if (std::abs (y) < 1.0e-25) y = 0; return (float) y; }
 };
 
+// memoire d'entree partagee par les tetes de lecture, avec une copie decimee pour chercher vite les raccords
+struct Tape
+{
+    std::vector<float> buf, low; int size = 0, lowSize = 0, dec = 8, acc = 0; int64_t w = 0, lw = 0; double sum = 0;
+    void prepare (double fs)
+    {
+        size = 1; while (size < (int) (0.25 * fs)) size <<= 1;
+        dec = std::max (1, (int) std::lround (fs / 6000.0)); lowSize = 1; while (lowSize < size / dec + 8) lowSize <<= 1;
+        buf.assign ((size_t) size, 0.0f); low.assign ((size_t) lowSize, 0.0f); w = lw = 0; acc = 0; sum = 0;
+    }
+    void write (float x, bool withLow)
+    {
+        buf[(size_t) (w & (size - 1))] = x; ++w;
+        if (! withLow) return;
+        sum += x; if (++acc >= dec) { low[(size_t) (lw & (lowSize - 1))] = (float) sum; ++lw; acc = 0; sum = 0; }
+    }
+    void clearLow() { std::fill (low.begin(), low.end(), 0.0f); acc = 0; sum = 0; }
+    float at (int64_t k) const { return buf[(size_t) (k & (size - 1))]; }
+    float lowAt (int64_t k) const { return low[(size_t) (k & (lowSize - 1))]; }
+    double read (double d) const
+    {
+        const double pos = (double) w - d; const auto i = (int64_t) std::floor (pos); const double t = pos - (double) i;
+        const double a = at (i - 1), b = at (i), c = at (i + 1), e = at (i + 2);
+        return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
+    }
+};
+
+// lecture sans tremblement : une seule tete, qui saute d'un nombre entier de periodes (cherche par correlation) quand elle rattrape l'ecriture
+struct CleanVoice
+{
+    double d = 0, d2 = 0, x = 0, step = 0, rho = 1, jit = 0, jitTo = 0, jitLeft = 0; bool fading = false;
+    void start (double fs) { d = 0.013 * fs; fading = false; jit = jitTo = 0; jitLeft = 0; }
+
+    template <class Rnd>
+    double run (const Tape& t, double fs, double ratio, double jitMax, double jitK, double grain, Rnd&& unit)
+    {
+        const double speed = ratio - 1.0, minD = 0.001 * fs + 4.0, sp = std::abs (speed);
+        const double fade = std::min (0.012 * fs, 0.012 * fs / std::max (0.3, sp));
+        d = std::max (minD, d - speed); if (fading) d2 = std::max (minD, d2 - speed);
+        if (! fading)
+        {
+            if (speed > 0.0 && d < minD + fade * speed + 1.0) jump (t, fs, 1, fade);
+            else if (speed < 0.0 && d > minD + 0.044 * fs) jump (t, fs, -1, fade);
+        }
+        if (jitMax > 0.0) { if ((jitLeft -= sp) <= 0.0) { jitLeft = grain; jitTo = jitMax * unit(); } } else jitTo = 0.0;       // CHAOS : meme glissement que l'original, commun aux deux lectures
+        jit += jitK * (jitTo - jit);
+        double y = t.read (d + jit);
+        if (fading)
+        {
+            x += step; const double b = 0.5 - 0.5 * std::cos (kPi * std::min (1.0, x)), a = 1.0 - b;
+            y = (a * y + b * t.read (d2 + jit)) / std::sqrt (a * a + b * b + 2.0 * rho * a * b);
+            if (x >= 1.0) { d = d2; fading = false; }
+        }
+        return y;
+    }
+
+private:
+    void jump (const Tape& t, double fs, int dir, double fade)
+    {
+        const int dec = t.dec, lo = (int) (0.0135 * fs) / dec, hi = (int) (0.042 * fs) / dec, len = (int) (0.030 * fs) / dec;     // au moins la duree mangee par le fondu, au plus la periode d'une quinte de 7 cordes
+        const int64_t p0 = (int64_t) std::floor (((double) t.w - d) / dec) - 1 - (t.w / dec - t.lw), end = dir > 0 ? std::min (t.lw - 1, p0 + (int64_t) (0.010 * fs) / dec) : p0;
+        double ee = 1.0e-12; for (int i = 0; i < len; ++i) { const double v = t.lowAt (end - i); ee += v * v; }
+        double best = -2; int lag = lo;
+        for (int L = lo; L <= hi; ++L)
+        {
+            double c = 0, e2 = 1.0e-12;
+            for (int i = 0; i < len; ++i) { const double v = t.lowAt (end - i - dir * L); c += v * t.lowAt (end - i); e2 += v * v; }
+            const double r = c / std::sqrt (ee * e2) - 0.04 * (L - lo) / (hi - lo);          // a egalite, le saut le plus court : moins de retard
+            if (r > best) { best = r; lag = L; }
+        }
+        // affinage a l'echantillon, puis entre deux echantillons
+        const int64_t q0 = (int64_t) std::floor ((double) t.w - d) - (dir > 0 ? 0 : 1); const int n = (int) (0.030 * fs), st = std::max (1, dec / 3), m = lag * dec;
+        double prev = -2, cur = -2, bl = -2, br = -2, top = -2; int fine = m; double last = -2;
+        double e1 = 1.0e-12; for (int i = 0; i < n; i += st) { const double v = t.at (q0 - i); e1 += v * v; }
+        for (int L = m - dec; L <= m + dec; ++L)
+        {
+            double c = 0, e2 = 1.0e-12;
+            for (int i = 0; i < n; i += st) { const double v = t.at (q0 - i - dir * L); c += v * t.at (q0 - i); e2 += v * v; }
+            prev = last; cur = c / std::sqrt (e1 * e2);
+            if (cur > top) { top = cur; fine = L; bl = prev; br = -2; } else if (L == fine + 1) br = cur;
+            last = cur;
+        }
+        double f = 0; if (bl > -1.5 && br > -1.5) { const double den = bl - 2.0 * top + br; if (den < -1.0e-12) f = std::clamp (0.5 * (bl - br) / den, -0.5, 0.5); }
+        rho = std::clamp (top, 0.0, 1.0); d2 = std::max (0.001 * fs + 4.0, d + dir * (fine + f)); x = 0; step = 1.0 / fade; fading = true;
+    }
+};
+
+// un transposeur complet : anti-repliement, memoire, voix d'octave et voix de PANIC
+class Shifter
+{
+public:
+    double jit = 0, jitTau = 700, jitStep = 0, base = 285;          // CHAOS (echantillons), retard minimal
+    double up = 1, down = 1, mainG = 1, sideG = 0;                  // PANIC
+
+    void prepare (double sampleRate, uint32_t seed, const Tune& t)
+    {
+        fs = sampleRate; tune = t; rng = seed * 2654435761u + 1u; window = tune.windowMs * 0.001 * fs; tape.prepare (fs);
+        for (auto& v : voice) v = {};
+        for (auto& v : cv) v.start (fs);
+        for (auto& f : aa) f = {};
+        roll.prepare (fs); setCutoff (1.0); cleanMix = 0; cleanInc = 1.0 / (0.02 * fs);
+    }
+    // depart d'un effet : une seule tete au milieu de sa fenetre, l'autre a sa naissance
+    void trigger()
+    {
+        for (auto& v : voice) { v.phase = 0.5; for (int k = 0; k < 2; ++k) { auto& h = v.head[k]; h.target = h.pos = jit * unit(); h.lastP = k == 0 ? 0.5 : 0.0; h.third = k == 0 ? 1 : 0; } }
+        for (auto& v : cv) v.start (fs);
+    }
+    // anti-repliement a pente raide : l'aigu qui depasserait la limite une fois transpose est retire avant la lecture
+    void setCutoff (double ratio, bool clean = false)
+    {
+        const double o = std::log2 (std::max (1.0, ratio));
+        const double f = std::min (0.45, o <= 1.0 ? (clean ? 0.88 : 1.0) * tune.aa1 * std::exp2 ((1.0 - o) * 0.86) : tune.aa1 * std::pow (tune.aa2 / tune.aa1, o - 1.0) * (clean ? 0.80 : 1.0)) * fs;
+        static const double q[] { 0.5098, 0.6013, 0.9000, 2.5629 }; for (int k = 0; k < 4; ++k) aa[k].lowpass (fs, f, q[k]);
+    }
+    void write (float x, bool withLow)
+    {
+        double y = roll.tick (x); for (auto& f : aa) y = f.tick (y);
+        tape.write ((float) y, withLow);
+    }
+    double tick (double ratio, bool clean)
+    {
+        cleanMix = clean ? std::min (1.0, cleanMix + cleanInc) : std::max (0.0, cleanMix - cleanInc);
+        double out = 0;
+        if (cleanMix < 1.0)
+        {
+            out = mainG * run (voice[0], ratio);
+            if (sideG > 1.0e-5) out += sideG * (run (voice[1], ratio * up) + run (voice[2], ratio * down));
+            else { voice[1].phase = voice[2].phase = voice[0].phase; }
+        }
+        if (cleanMix > 0.0)
+        {
+            double y = mainG * runClean (cv[0], ratio);
+            if (sideG > 1.0e-5) y += sideG * (runClean (cv[1], ratio * up) + runClean (cv[2], ratio * down));
+            out = cleanMix >= 1.0 ? y : out * std::cos (0.5 * kPi * cleanMix) + y * std::sin (0.5 * kPi * cleanMix);
+        }
+        return out;
+    }
+
+private:
+    struct Head { double pos = 0, target = 0, lastP = 0; int third = 0; };
+    struct Voice { double phase = 0; Head head[2]; };
+
+    double rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (double) rng / 2147483648.0 - 1.0; }
+    double unit() { return 0.5 + 0.5 * rnd(); }
+    double tauK (double speed) const { return 1.0 / (jitTau * (1.0 - tune.jitTau2 + tune.jitTau2 / std::clamp (speed, 0.25, 8.0))); }
+
+    double runClean (CleanVoice& v, double ratio) { return v.run (tape, fs, ratio, jit, tauK (ratio - 1.0), 0.5 * window, [this] { return unit(); }); }
+    double run (Voice& v, double ratio)
+    {
+        const double speed = ratio - 1.0; v.phase += speed / window;
+        if (v.phase >= 1.0) v.phase -= 1.0; else if (v.phase < 0.0) v.phase += 1.0;
+        const double k = tauK (speed);
+        double out = 0;
+        for (int i = 0; i < 2; ++i)
+        {
+            auto& h = v.head[i]; double p = v.phase + 0.5 * i; if (p >= 1.0) p -= 1.0;
+            if (std::abs (p - h.lastP) > 0.5) { h.target = jit * unit(); h.third = 0; }                                 // nouveau grain : nouveau point vise
+            else if (h.third < 2 && p * 3.0 >= h.third + 1) { ++h.third; h.target += jitStep * rnd(); }
+            h.lastP = p; h.pos += k * (h.target - h.pos);
+            out += tape.read (std::max (3.0, window * (1.0 - p) + base + h.pos)) * std::sin (kPi * p);
+        }
+        return out;
+    }
+
+    Tune tune; double fs = 48000, window = 2300, cleanMix = 0, cleanInc = 0.001; uint32_t rng = 1;
+    Tape tape; Voice voice[3]; CleanVoice cv[3]; Biquad aa[4]; Rolloff roll;
+};
+
 class Channel
 {
 public:
+    Shifter main, second;                                           // second : +1 octave quand les deux footswitchs sont allumes
+    double loopN = 288, loopG = 0, lfoInc = 0, lfoDepth = 0;        // SPEED
+
     void prepare (double sampleRate, uint32_t seed, const Tune& t)
     {
-        fs = sampleRate; tune = t; rng = seed * 2654435761u + 1u;
-        size = 1; while (size < (int) (0.25 * fs)) size <<= 1;
-        buf.assign ((size_t) size, 0.0f); w = 0; window = tune.windowMs * 0.001 * fs;
-        fb.assign ((size_t) kFb, 0.0f); fbPos = 0;
-        reset();
-    }
-    void reset()
-    {
-        std::fill (buf.begin(), buf.end(), 0.0f); std::fill (fb.begin(), fb.end(), 0.0f);
-        for (auto& v : voice) v = {};
-        for (auto& f : aa) f = {};
-        hp = {}; if (tune.hpHz > 0) hp.highpass (fs, tune.hpHz, tune.hpQ);
-        roll.prepare (fs); setCutoff (1.0); lfo = 0; jit = 0;
-    }
-    // depart d'un effet : une seule tete au milieu de sa fenetre, l'autre a sa naissance
-    void trigger() { for (auto& v : voice) { v.phase = 0.5; for (int k = 0; k < 2; ++k) { auto& h = v.head[k]; h.target = h.pos = jit * unit(); h.lastP = k == 0 ? 0.5 : 0.0; h.third = k == 0 ? 1 : 0; } } }
-    // anti-repliement a pente raide : l'aigu qui depasserait la limite une fois transpose est retire avant la lecture
-    void setCutoff (double ratio)
-    {
-        const double o = std::log2 (std::max (1.0, ratio));
-        const double f = std::min (0.45, o <= 1.0 ? tune.aa1 * std::exp2 ((1.0 - o) * 0.86) : tune.aa1 * std::pow (tune.aa2 / tune.aa1, o - 1.0)) * fs;
-        static const double q[] { 0.5098, 0.6013, 0.9000, 2.5629 }; for (int k = 0; k < 4; ++k) aa[k].lowpass (fs, f, q[k]);
-    }
-    void write (float x)
-    {
-        double y = roll.tick (x); for (auto& f : aa) y = f.tick (y);
-        buf[(size_t) (w & (size - 1))] = (float) y; ++w;
+        fs = sampleRate; tune = t; main.prepare (fs, seed, t); second.prepare (fs, seed + 5003u, t); second.setCutoff (2.0);
+        subTape.prepare (fs); sub.start (fs); for (auto& f : subLp) { f = {}; } subLp[0].lowpass (fs, 1800.0, 0.5412); subLp[1].lowpass (fs, 1800.0, 1.3066);
+        fb.assign ((size_t) kFb, 0.0f); fbPos = 0; lfo = 0; hp = {}; if (tune.hpHz > 0) hp.highpass (fs, tune.hpHz, tune.hpQ);
     }
     // SPEED : reinjection courte en phase inversee ; le LFO balaie le retard de la boucle, CHAOS regle sa profondeur
     float loop (float in)
@@ -141,57 +294,17 @@ public:
         fb[(size_t) fbPos] = std::abs (y) < 1.0e-20 ? 0.0f : (float) y; fbPos = (fbPos + 1) & (kFb - 1);
         return (float) y;
     }
-    // reglages lisses, poses par le moteur
-    double jit = 0, jitTau = 700, jitStep = 0;                      // CHAOS (echantillons)
-    double loopN = 288, loopG = 0, lfoInc = 0, lfoDepth = 0;        // SPEED
-    double up = 1, down = 1, mainG = 1, sideG = 0;                  // PANIC
-
-    float tick (double ratio)
-    {
-        double out = mainG * run (voice[0], ratio);
-        if (sideG > 1.0e-5) out += sideG * (run (voice[1], ratio * up) + run (voice[2], ratio * down));
-        else { voice[1].phase = voice[2].phase = voice[0].phase; }
-        if (tune.hpHz > 0) out = hp.tick (out);
-        return (float) out;
-    }
+    // balayage cale sur l'hote : la phase rejoint celle du morceau sans saut
+    void pullLfo (double target) { double e = target - lfo; e -= std::floor (e + 0.5); lfo += 0.01 * e; lfo -= std::floor (lfo); }
+    float block (double x) { return (float) (tune.hpHz > 0 ? hp.tick (x) : x); }
+    void subWrite (float x) { subTape.write (x, true); }
+    float subTick() { double y = sub.run (subTape, fs, 0.5, 0.0, 0.0, 1.0, [] { return 0.0; }); for (auto& f : subLp) y = f.tick (y); return (float) y; }
+    void subStart() { sub.start (fs); }
 
 private:
-    struct Head { double pos = 0, target = 0, lastP = 0; int third = 0; };
-    struct Voice { double phase = 0; Head head[2]; };
     static constexpr int kFb = 16384;
-
-    double rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (double) rng / 2147483648.0 - 1.0; }
-    double unit() { return 0.5 + 0.5 * rnd(); }
-
-    double run (Voice& v, double ratio)
-    {
-        const double speed = ratio - 1.0; v.phase += speed / window;
-        if (v.phase >= 1.0) v.phase -= 1.0; else if (v.phase < 0.0) v.phase += 1.0;
-        const double k = 1.0 / (jitTau * (1.0 - tune.jitTau2 + tune.jitTau2 / std::clamp (speed, 0.25, 8.0)));
-        double out = 0;
-        for (int i = 0; i < 2; ++i)
-        {
-            auto& h = v.head[i]; double p = v.phase + 0.5 * i; if (p >= 1.0) p -= 1.0;
-            if (std::abs (p - h.lastP) > 0.5) { h.target = jit * unit(); h.third = 0; }                                 // nouveau grain : nouveau point vise
-            else if (h.third < 2 && p * 3.0 >= h.third + 1) { ++h.third; h.target += jitStep * rnd(); }
-            h.lastP = p; h.pos += k * (h.target - h.pos);
-            out += read (std::max (3.0, window * (1.0 - p) + base + h.pos)) * std::sin (kPi * p);
-        }
-        return out;
-    }
-    double read (double d) const
-    {
-        const double pos = (double) w - d; const auto i = (int64_t) std::floor (pos); const double t = pos - (double) i;
-        auto s = [&] (int64_t k) { return (double) buf[(size_t) (k & (size - 1))]; };
-        const double a = s (i - 1), b = s (i), c = s (i + 1), e = s (i + 2);
-        return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
-    }
-
-    Tune tune; double fs = 48000, window = 2300, lfo = 0;
-    int size = 0, fbPos = 0; int64_t w = 0; uint32_t rng = 1;
-    std::vector<float> buf, fb; Voice voice[3]; Biquad aa[4], hp; Rolloff roll;
-public:
-    double base = 285;
+    Tune tune; double fs = 48000, lfo = 0; int fbPos = 0;
+    std::vector<float> fb; Biquad hp, subLp[2]; Tape subTape; CleanVoice sub;
 };
 
 class Engine
@@ -201,8 +314,9 @@ public:
     void prepare (double sampleRate, uint32_t seed = 1)
     {
         fs = sampleRate;
-        for (int c = 0; c < 2; ++c) { ch[c].prepare (fs, seed + 17u * (uint32_t) c, tune); ch[c].base = tune.delayMs * 0.001 * fs; roll[c].prepare (fs); }
-        for (auto* s : { &sIn, &sOut, &sBlend, &sPanic, &sChaos, &sSpeed }) { s->prepare (fs, 25.0); s->snap (0); }
+        for (int c = 0; c < 2; ++c) { ch[c].prepare (fs, seed + 17u * (uint32_t) c, tune); ch[c].main.base = ch[c].second.base = tune.delayMs * 0.001 * fs; roll[c].prepare (fs); }
+        bothG = 0;
+        for (auto* s : { &sIn, &sOut, &sBlend, &sPanic, &sChaos, &sSpeed, &sSub }) { s->prepare (fs, 25.0); s->snap (0); }
         sBlend.prepare (fs, 18.0); sOut.prepare (fs, 80.0); sIn.prepare (fs, 40.0); first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
         envK = (float) std::exp (-1000.0 / (tune.gateEnvMs * fs)); wetUp = (float) (1.0 / (0.003 * fs)); wetDn = (float) (1.0 / (0.002 * fs));
         gUp = (float) (1.0 - std::exp (-1.0 / (0.0015 * fs))); gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * fs)));
@@ -215,7 +329,7 @@ public:
     {
         numCh = std::min (numCh, 2);
         const float in = dbToGain (p.inputDb), out = dbToGain (p.outputDb);
-        if (first) { sIn.snap (in); sOut.snap (out); sBlend.snap (p.blend); sPanic.snap (p.panic); sChaos.snap (p.chaos); sSpeed.snap (p.speed); first = false; }
+        if (first) { sIn.snap (in); sOut.snap (out); sBlend.snap (p.blend); sPanic.snap (p.panic); sChaos.snap (p.chaos); sSpeed.snap (p.speed); sSub.snap (p.sub); first = false; }
         const double target = p.octave == 2 ? 24.0 : p.octave == 1 ? 12.0 : 0.0;
         // seuil reel : -93,1 dB a -91,6 dB de course (affiche : -90 a 0 dB)
         // au-dela de 75 % de course, le seuil monte un peu plus vite
@@ -224,7 +338,7 @@ public:
         for (int i = 0; i < n; ++i)
         {
             const float gi = sIn.tick (in), go = sOut.tick (out), bl = sBlend.tick (p.blend);
-            const float pa = sPanic.tick (p.panic), chs = sChaos.tick (p.chaos), sp = sSpeed.tick (p.speed);
+            const float pa = sPanic.tick (p.panic), chs = sChaos.tick (p.chaos), sp = sSpeed.tick (p.speed), sb = sSub.tick (p.sub);
             if ((ctr++ & 15) == 0)
             {
                 const double c0 = chs, s2 = (double) sp * sp, p0 = pa, m = 1.0 - tune.mainDip * p0 * p0, sd = tune.sideMix * p0 * p.calPanic, nrm = 1.0 / std::sqrt (m * m + 2.0 * sd * sd);
@@ -232,11 +346,15 @@ public:
                 for (int c = 0; c < numCh; ++c)
                 {
                     auto& h = ch[c]; const double ms = 0.001 * fs;
-                    h.jit = tune.jitMs * ms * c0 * p.calChaos; h.jitStep = tune.jitStep * ms * c0 * p.calChaos * 1.73; h.jitTau = tune.jitTau * ms * p.calKick2;
+                    for (auto* q : { &h.main, &h.second })
+                    {
+                        q->jit = tune.jitMs * ms * c0 * p.calChaos; q->jitStep = tune.jitStep * ms * c0 * p.calChaos * 1.73; q->jitTau = tune.jitTau * ms * p.calKick2;
+                        q->up = std::exp2 (tune.upCents * p0 * p.calPanicRate / 1200.0); q->down = std::exp2 (tune.downCents * p0 * p.calPanicRate / 1200.0);
+                        q->mainG = m * nrm; q->sideG = sd * nrm;
+                    }
                     h.loopN = tune.fbMs * ms * p.calLoop; h.loopG = std::min (0.985, tune.fbMax * s2 * p.calSpeed);
-                    h.lfoInc = (tune.lfoMin + (tune.lfoMax - tune.lfoMin) * s2) / fs; h.lfoDepth = tune.lfoMs * ms * c0 * (1.0 - tune.lfoFall * s2);
-                    h.up = std::exp2 (tune.upCents * p0 * p.calPanicRate / 1200.0); h.down = std::exp2 (tune.downCents * p0 * p.calPanicRate / 1200.0);
-                    h.mainG = m * nrm; h.sideG = sd * nrm;
+                    h.lfoInc = (p.lfoHz > 0 ? (double) p.lfoHz : tune.lfoMin + (tune.lfoMax - tune.lfoMin) * s2) / fs; h.lfoDepth = tune.lfoMs * ms * c0 * (1.0 - tune.lfoFall * s2);
+                    if (p.lfoHz > 0 && p.lfoPhase >= 0) h.pullLfo (p.lfoPhase + i * h.lfoInc);
                 }
                 fbTrim = (float) ((1.0 - tune.fbLevel * s2) * (1.0 + tune.panLevel * p0 * p0)) * dbToGain (p.calWetDb + (float) tune.wetDb);
                 wetG = bl; dryG = 0.9716f * (1.0f - bl);                      // melange lineaire
@@ -250,7 +368,7 @@ public:
             // montee reguliere en demi-tons, retour immediat
             if (p.octave != oct)
             {
-                if (oct == 0) for (int c = 0; c < numCh; ++c) ch[c].trigger();
+                if (oct == 0) for (int c = 0; c < numCh; ++c) { ch[c].main.trigger(); ch[c].second.trigger(); ch[c].subStart(); }
                 from = oct == 0 ? 0.0 : semis; glide = 0; if (p.octave != 0) dest = target; oct = p.octave;
             }
             if (oct != 0)
@@ -259,14 +377,24 @@ public:
                 semis = from + (dest - from) * glide;
             }
             wet = oct != 0 ? std::min (1.0f, wet + wetUp) : std::max (0.0f, wet - wetDn);
-            if (semis != ratioOf) { ratioOf = semis; ratio = std::exp2 (semis / 12.0); for (int c = 0; c < numCh; ++c) ch[c].setCutoff (ratio); }
+            if (semis != ratioOf || p.clean != cleanOf)
+            {
+                ratioOf = semis; cleanOf = p.clean; ratio = std::exp2 (semis / 12.0); ratio2 = std::exp2 (std::min (12.0, from > 0 ? 12.0 : 0.5 * semis) / 12.0);
+                for (int c = 0; c < numCh; ++c) { ch[c].main.setCutoff (ratio, p.clean); ch[c].second.setCutoff (2.0, p.clean); }
+            }
+            const bool two = p.both && p.octave == 2;
+            if (two && bothG <= 0 && oct != 0) for (int c = 0; c < numCh; ++c) ch[c].second.trigger();
+            bothG = two ? std::min (1.0f, bothG + wetUp * 0.5f) : std::max (0.0f, bothG - wetUp * 0.5f);
             for (int c = 0; c < numCh; ++c)
             {
-                const float dry = io[c][i] * (gFloor + (1.0f - gFloor) * gate); ch[c].write (ch[c].loop (dry));
+                const float dry = io[c][i] * (gFloor + (1.0f - gFloor) * gate); { const float lp = ch[c].loop (dry); ch[c].main.write (lp, true); if (p.both || p.bothReady || bothG > 0) ch[c].second.write (lp, true); if (p.sub > 0 || sb > 1.0e-4f) ch[c].subWrite (dry); }
                 const float dOut = roll[c].tick (dry) * rest; float y = dOut;
                 if (wet > 0)
                 {
-                    const float s = ch[c].tick (ratio) * fbTrim;
+                    double sh = ch[c].main.tick (ratio, p.clean);
+                    if (bothG > 0) sh = sh * (1.0 - 0.25 * bothG) + 0.75 * bothG * ch[c].second.tick (ratio2, p.clean);       // +1 et +2 ensemble
+                    float s = ch[c].block (sh) * fbTrim;
+                    if (sb > 1.0e-4f) s += sb * ch[c].subTick();
                     y = dOut * (1.0f - wet) + (dry * dryG + s * wetG) * wet;
                 }
                 io[c][i] = y * go;
@@ -275,10 +403,10 @@ public:
         }
     }
 private:
-    double fs = 48000, semis = 0, from = 0, dest = 0, glide = 1, ratio = 1, ratioOf = 0;
-    Channel ch[2]; Rolloff roll[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed;
-    float gateRelK = 1;
+    double ratio2 = 1, fs = 48000, semis = 0, from = 0, dest = 0, glide = 1, ratio = 1, ratioOf = 0;
+    Channel ch[2]; Rolloff roll[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed, sSub;
+    float gateRelK = 1, bothG = 0;
     float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbTrim = 1, wetG = 1, dryG = 0, gFloor = 0, gCut = 0.00056f, rest = 1;
-    int hold = 0, holdN = 1, oct = 0; unsigned ctr = 0; bool first = true;
+    int hold = 0, holdN = 1, oct = 0; unsigned ctr = 0; bool first = true, cleanOf = false;
 };
 } // namespace noize
