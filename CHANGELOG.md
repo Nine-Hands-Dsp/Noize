@@ -1,5 +1,16 @@
 # Changelog Noize
 
+## 1.5.0 (22/12/2026)
+- Moteur revu.
+- Panic : la hauteur bouge autant qu'avant, sans distordre ; le niveau monte de 1,6 dB en haut de course.
+- Cadence des grains : elle suit la hauteur tirée au hasard.
+- Coupe-bas de 1,5 Hz sur la voie transposée.
+- Speed : loi de réinjection plus forte (0,96 · x^1,8) et retard de la boucle légèrement agité par Chaos : la hauteur devient plus instable en haut de course au lieu de se figer, résonance plus longue au maximum.
+- Chaos : plage réduite de 218 à 195 cents.
+- Gate : fermeture progressive et plus longue (environ 850 ms jusqu'au silence complet).
+- Potards : lissage plus long de Speed, Input, Output et Blend.
+- Blend : son direct 0,25 dB plus bas quand l'effet est allumé ; retard minimal de lecture porté de 3 à 7 ms.
+
 ## 1.4.0 (22/12/2026)
 - +2 Octave : plus de grave dès que Chaos est actif (40 à 100 Hz et vers 250 Hz).
 - Chaos à +2 : décalage moyen vers le grave ramené de 12 à 8 cents.
