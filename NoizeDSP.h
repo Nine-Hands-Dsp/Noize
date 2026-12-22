@@ -1,7 +1,7 @@
 // NOIZE (NINE HANDS | DSP) : moteur. C++17 pur, sans dependance, aucune allocation apres prepare().
 // Structure deduite de mesures (signaux envoyes a l'entree, sortie analysee) :
 //   entree -> gate -> transposeur a deux tetes de lecture (fenetre sinus, croisement a puissance constante)
-//          -> SPEED (reinjection de 3 ms en phase inversee) -> blend -> sortie
+//          -> blend -> sortie
 //   CHAOS : ecart de hauteur tire au hasard a chaque passage de tete, tenu pendant tout le passage
 //   PANIC : tremblement rapide et aleatoire de la position de lecture, propre a chaque tete
 //   Tirages independants a gauche et a droite.
@@ -35,15 +35,18 @@ struct Tune
     double chaosMax = 195.0, chaosPow = 1.10;         // cents : part tenue
     double kickTau2 = 3.0;                           // duree du coup de hauteur a +2 octaves (ms)
     double chaosBias2 = 8.0;                          // decalage moyen (cents) de CHAOS a +2 octaves
-    double chaos2 = 1.0, kick2 = 4.15;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
+    double chaos2 = 1.05, kick2 = 3.35;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
     double kickRatio = 6.0, kickTauMs = 10.4;          // part qui retombe (x part tenue)
-    double pvHz = 380.0, pvAmt = 0.36, pvPow = 2.0, pvSplit = 0.1, pvTau = 0.3, pvRoom = 8.0;   // PANIC : vitesse de lecture aleatoire (tirages par seconde, ecart de rapport au maximum, part propre a chaque tete, lissage ms)
+    double pvHz = 450.0, pvAmt = 0.4, pvPow = 2.25, pvSplit = 0.1, pvTau = 0.6, pvRoom = 8.0;   // PANIC : vitesse de lecture aleatoire (tirages par seconde, ecart de rapport au maximum, part propre a chaque tete, lissage ms)
     double aa = 0.46;
-    double fbMs = 3.0, fbMax = 0.96, fbPow = 1.8;
-    double lmMs = 0.8, lmHz = 40.0, lmPow = 0.35, lmTone = 0.0;   // retard de la boucle SPEED agite par CHAOS (ms au maximum, tirages par seconde), aigu perdu a chaque tour
+    double fbMs = 6.0, fbMax = 0.933, fbPow = 1.77;
+    double lmMs = 2.0, lmHz = 20.0, lmPow = 0.42, lmTone = 0.0;   // retard de la boucle SPEED agite par CHAOS (ms au maximum, tirages par seconde), aigu perdu a chaque tour
+    double sjMs = 3.0, sjPow = 0.36;                  // CHAOS : point de depart de chaque grain tire au hasard (ms au maximum)
+    double lmPanMs = 0.3;                            // part de l'agitation de la boucle venant de PANIC (ms au maximum)
+    double fbPre = 1.0;                              // 1 : boucle SPEED avant la transposition
     double hpHz = 1.5, hpQ = 0.0;                 // coupe-bas (composante continue) de la voie transposee
-    double fbMidDb = -1.4, panicDb = 1.6;             // niveau : creux de SPEED a mi-course, hausse de PANIC au maximum
-    double fbTrimDb = -3.0, fbTrimFrom = 0.8;                           // baisse de niveau de SPEED en haut de course
+    double fbMidDb = -0.75, panicDb = 1.8;             // niveau : creux de SPEED a mi-course, hausse de PANIC au maximum
+    double fbTrimDb = -0.4, fbTrimFrom = 0.8;                           // baisse de niveau de SPEED en haut de course
     double extraMs = 7.0;                             // retard minimal de lecture (latence de l'octave mesuree : 11,6 ms)
     double restDb = 0.58;                             // gain au repos (effet coupe)
     double gateEnvMs = 15.0, gateHoldMs = 10.0, gateRelMs = 72.0, gateFloorDb = -108.0;
@@ -101,7 +104,6 @@ public:
     {
         phase = 0.5; rNow[0] = rNow[1] = 2.0;
         launch (head[0], chaosC, 0.5, 2.0); launch (head[1], chaosC, 0.0, 2.0);
-        std::fill (fb.begin(), fb.end(), 0.0f);
     }
     // anti-repliement : l'aigu qui depasserait la limite une fois transpose est retire avant la lecture
     void setCutoff (double ratio) { const double f = std::min (0.45 * fs, 0.5 * tune.aa * fs * std::pow (2.0 / ratio, 0.6)); aa[0].lowpass (fs, f, 0.5412); aa[1].lowpass (fs, f, 1.3066); }
@@ -109,7 +111,7 @@ public:
     {
         buf[(size_t) (w & (size - 1))] = (float) aa[1].tick (aa[0].tick (x)); ++w;
     }
-    double panicV = 0, pvK = 1, rNow[2] { 2, 2 }; 
+    double panicV = 0, startJ = 0, pvK = 1, rNow[2] { 2, 2 }; 
     // SPEED : reinjection courte en phase inversee ; CHAOS agite le retard de la boucle
     float loop (float in, float g)
     {
@@ -151,7 +153,7 @@ public:
         }
         if (tune.hpHz > 0) out = hp.tick ((float) out);
         float y = (float) out;
-        y = loop (y, g);
+        if (tune.fbPre < 0.5) y = loop (y, g);
         return y;
     }
 
@@ -173,7 +175,7 @@ private:
         const double tau = 1.0 / std::max (1.0e-9, 1.0 - h.kk);
         const double extra = std::min (life, 0.2 * fs) * ratio * (std::exp2 (cMax / 1200.0) - 1.0)
                            + tau * pMax * (1.0 - std::exp (-std::min (life, 0.2 * fs) / tau));
-        h.delay = window * (1.0 - p) + extra + 4.0 + tune.extraMs * 0.001 * fs + panicV * tune.pvRoom * 0.001 * fs;
+        h.delay = window * (1.0 - p) + extra + 4.0 + tune.extraMs * 0.001 * fs + panicV * tune.pvRoom * 0.001 * fs + (startJ > 0 ? startJ * (1.0 + rnd()) : 0.0);
     }
     double read (double d) const
     {
@@ -213,7 +215,7 @@ public:
         fs = sampleRate;
         for (int c = 0; c < 2; ++c) { ch[c].prepare (fs, seed + 17u * (uint32_t) c, tune); roll[c].prepare (fs); }
         for (auto* s : { &sIn, &sOut, &sBlend, &sPanic, &sChaos, &sSpeed }) { s->prepare (fs, 25.0); s->snap (0); }
-        sBlend.prepare (fs, 18.0); sOut.prepare (fs, 45.0); first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
+        sBlend.prepare (fs, 18.0); sOut.prepare (fs, 80.0); sIn.prepare (fs, 40.0); first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
         envK = (float) std::exp (-1000.0 / (tune.gateEnvMs * fs)); wetUp = (float) (1.0 / (0.003 * fs)); wetDn = (float) (1.0 / (0.002 * fs));
         gUp = (float) (1.0 - std::exp (-1.0 / (0.0015 * fs))); gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * fs)));
         holdN = (int) (tune.gateHoldMs * 0.001 * fs); gFloor = dbToGain ((float) tune.gateFloorDb); rest = dbToGain ((float) tune.restDb);
@@ -237,7 +239,7 @@ public:
             const float pa = sPanic.tick (p.panic), chs = sChaos.tick (p.chaos), sp = sSpeed.tick (p.speed);
             if ((ctr++ & 15) == 0)
             {
-                for (int c = 0; c < numCh; ++c) ch[c].loopMod = tune.lmMs * 0.001 * fs * std::pow ((double) chs, tune.lmPow);
+                for (int c = 0; c < numCh; ++c) ch[c].startJ = 0.5 * tune.sjMs * 0.001 * fs * (chs > 0 ? std::pow ((double) chs, tune.sjPow) : 0.0), ch[c].loopMod = 0.001 * fs * (tune.lmMs * std::pow ((double) chs, tune.lmPow) + tune.lmPanMs * pa);
                 for (int c = 0; c < numCh; ++c) ch[c].panicV = tune.pvAmt * std::pow ((double) pa, tune.pvPow);
                 chaosC = tune.chaosMax * std::pow ((double) chs, tune.chaosPow);
                 fbG = (float) (tune.fbMax * std::pow ((double) sp, tune.fbPow));
@@ -265,7 +267,7 @@ public:
             if (semis != ratioOf) { ratioOf = semis; ratio = std::exp2 (semis / 12.0); for (int c = 0; c < numCh; ++c) ch[c].setCutoff (ratio); }
             for (int c = 0; c < numCh; ++c)
             {
-                const float dry = io[c][i] * (gFloor + (1.0f - gFloor) * gate); ch[c].write (dry);
+                const float dry = io[c][i] * (gFloor + (1.0f - gFloor) * gate); ch[c].write (tune.fbPre > 0.5 ? ch[c].loop (dry, fbG) : dry);
                 const float dOut = roll[c].tick (dry) * rest; float y = dOut;
                 if (wet > 0)
                 {

@@ -1,5 +1,12 @@
 # Changelog Noize
 
+## 1.6.0 (22/12/2026)
+- Speed : la boucle est maintenant placée avant la transposition (6 ms au lieu de 3 ms après), comme sur The Noise. Les résonances tombent aux bonnes fréquences à +2 octaves aussi, et le niveau suit The Noise à 0,3 dB près quand Chaos est à zéro.
+- Speed : l'ondulation lente du volume en haut de course est nettement plus marquée, la résonance dure plus longtemps au maximum ; Panic l'agite aussi un peu.
+- Chaos : le point de départ de chaque grain est tiré au hasard (jusqu'à 3 ms). Dès les premiers pour cent, le niveau et l'ondulation rejoignent The Noise (jusqu'à 3,4 dB d'écart avant, 1 dB maintenant).
+- Panic : un peu moins large entre 50 et 95 % et plus rapide ; instabilité à moins de 10 cents de The Noise à +1 octave sur toute la course.
+- Input et Output : lissage plus long (environ 70 ms), comme The Noise.
+
 ## 1.5.0 (22/12/2026)
 - Moteur revu d'après la comparaison Klone de 01 h 09 et le suivi, grain par grain, des enregistrements de guitare de The Noise.
 - Panic : agit maintenant sur la vitesse de lecture, presque pareil pour les deux têtes, au lieu de secouer leur position. La hauteur bouge autant qu'avant sans distordre : à 100 %, la distorsion passe de −22 à environ −52 dB (−60 sur The Noise). Le niveau monte de 1,6 dB en haut de course.
