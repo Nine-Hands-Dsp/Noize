@@ -1,5 +1,12 @@
 # Changelog Noize
 
+## 1.8.0 (22/12/2026)
+- Grains : cadence fixe ; Chaos déplace seulement le point de départ de chaque grain (jusqu'à 6,5 ms, davantage en haut de course).
+- Panic : forme retouchée (variations tenues puis lissées) ; il agit un peu plus tôt dans la course et change aussi la cadence des grains.
+- Speed : ondulation du volume plus juste quand Chaos est bas, niveau plus juste au-delà de 40 % quand Chaos est engagé.
+- Gate : fermeture plus lente, puis silence franc vers −65 dB.
+- Timbre à +2 octaves plus juste sur la course de Panic.
+
 ## 1.7.0 (22/12/2026)
 - Réglages cachés d'étalonnage, absents de la façade et des presets, visibles seulement dans la liste d'automation du DAW : Cal Panic, Cal Panic Rate, Cal Chaos, Cal Speed, Cal Loop, Cal Kick 2, Cal Wet et Cal Gate Release.
 - À leur valeur de départ (x1,000 ou +0,00 dB), le son est exactement celui de la 1.6.0.

@@ -3,7 +3,8 @@
 //   entree -> gate -> transposeur a deux tetes de lecture (fenetre sinus, croisement a puissance constante)
 //          -> blend -> sortie
 //   CHAOS : ecart de hauteur tire au hasard a chaque passage de tete, tenu pendant tout le passage
-//   PANIC : tremblement rapide et aleatoire de la position de lecture, propre a chaque tete
+//   PANIC : vitesse de lecture aleatoire, presque commune aux deux tetes, qui change aussi la cadence des grains
+//   Cadence des grains fixe sinon : CHAOS ne la change pas, il deplace le depart de chaque grain
 //   Tirages independants a gauche et a droite.
 // Au repos seulement : +0,58 dB et leger adoucissement de l'extreme aigu ;
 //   effet allume, le son direct du blend reste neutre.
@@ -34,24 +35,28 @@ struct Params
 struct Tune
 {
     double halfWindowMs = 23.958;                     // ecart entre les deux tetes (41,74 Hz a +1, 125,2 Hz a +2)
-    double chaosMax = 195.0, chaosPow = 1.10;         // cents : part tenue
-    double kickTau2 = 3.0;                           // duree du coup de hauteur a +2 octaves (ms)
+    double chaosMax = 192.0, chaosPow = 1.10;         // cents : part tenue
+    double kickTau2 = 3.25;                           // duree du coup de hauteur a +2 octaves (ms)
     double chaosBias2 = 8.0;                          // decalage moyen (cents) de CHAOS a +2 octaves
-    double chaos2 = 1.05, kick2 = 3.35;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
+    double chaos2 = 1.05, kick2 = 3.67;                  // CHAOS et son coup de hauteur a +2 octaves (x valeur a +1)
     double kickRatio = 6.0, kickTauMs = 10.4;          // part qui retombe (x part tenue)
-    double pvHz = 450.0, pvAmt = 0.4, pvPow = 2.25, pvSplit = 0.1, pvTau = 0.6, pvRoom = 8.0;   // PANIC : vitesse de lecture aleatoire (tirages par seconde, ecart de rapport au maximum, part propre a chaque tete, lissage ms)
+    double pvHz = 450.0, pvAmt = 0.385, pvPow = 1.89, pvSplit = 0.1, pvTau = 0.52, pvRoom = 8.0;   // PANIC : vitesse de lecture aleatoire (tirages par seconde, ecart de rapport au maximum, part propre a chaque tete, lissage ms)
     double aa = 0.46;
-    double fbMs = 6.0, fbMax = 0.933, fbPow = 1.77;
-    double lmMs = 2.0, lmHz = 20.0, lmPow = 0.42, lmTone = 0.0;   // retard de la boucle SPEED agite par CHAOS (ms au maximum, tirages par seconde), aigu perdu a chaque tour
-    double sjMs = 3.0, sjPow = 0.36;                  // CHAOS : point de depart de chaque grain tire au hasard (ms au maximum)
-    double lmPanMs = 0.3;                            // part de l'agitation de la boucle venant de PANIC (ms au maximum)
+    double fbMs = 6.0, fbMax = 0.936, fbPow = 1.82;
+    double lmMs = 1.43, lmHz = 20.0, lmPow = 0.35, lmTone = 0.0;   // retard de la boucle SPEED agite par CHAOS (ms au maximum, tirages par seconde), aigu perdu a chaque tour
+    double sjMs = 6.5, sjPow = 0.68;                  // CHAOS : point de depart de chaque grain tire au hasard (ms au maximum)
+    double lmPanMs = 0.55;                            // part de l'agitation de la boucle venant de PANIC (ms au maximum)
     double fbPre = 1.0;                              // 1 : boucle SPEED avant la transposition
+    double fbChaosDb = -1.5;                         // SPEED au-dela de 40 % avec CHAOS : niveau retenu
+    double pvTau2 = 0.8;                             // PANIC : tirages tenus, lisses deux fois (ms)
+    double phPan = 1.0;                              // idem pour PANIC
+    double phFree = 0.0;                             // part de la hauteur tiree au hasard qui change la cadence des grains
     double hpHz = 1.5, hpQ = 0.0;                 // coupe-bas (composante continue) de la voie transposee
-    double fbMidDb = -0.75, panicDb = 1.8;             // niveau : creux de SPEED a mi-course, hausse de PANIC au maximum
-    double fbTrimDb = -0.4, fbTrimFrom = 0.8;                           // baisse de niveau de SPEED en haut de course
+    double fbMidDb = -0.67, panicDb = 1.54;             // niveau : creux de SPEED a mi-course, hausse de PANIC au maximum
+    double fbTrimDb = -1.2, fbTrimFrom = 0.8;                           // baisse de niveau de SPEED en haut de course
     double extraMs = 7.0;                             // retard minimal de lecture (latence de l'octave mesuree : 11,6 ms)
     double restDb = 0.58;                             // gain au repos (effet coupe)
-    double gateEnvMs = 15.0, gateHoldMs = 10.0, gateRelMs = 72.0, gateFloorDb = -108.0;
+    double gateEnvMs = 15.0, gateHoldMs = 5.0, gateRelMs = 112.0, gateFloorDb = -108.0;
 };
 
 class Smooth
@@ -93,7 +98,7 @@ public:
         buf.assign ((size_t) size, 0.0f); w = 0;
         half = tune.halfWindowMs * 0.001 * fs; window = 2.0 * half;
         fbN = tune.fbMs * 0.001 * fs; fb.assign ((size_t) kFb, 0.0f); fbPos = 0;
-        pvK = 1.0 - std::exp (-1000.0 / (tune.pvTau * fs)); kickK = std::exp (-1000.0 / (tune.kickTauMs * fs));
+        phK = 1.0 - std::exp (-1000.0 / (tune.pvTau2 * fs)); pvK = 1.0 - std::exp (-1000.0 / (tune.pvTau * fs)); kickK = std::exp (-1000.0 / (tune.kickTauMs * fs));
         reset();
     }
     void reset()
@@ -113,16 +118,18 @@ public:
     {
         buf[(size_t) (w & (size - 1))] = (float) aa[1].tick (aa[0].tick (x)); ++w;
     }
-    double panicV = 0, startJ = 0, pvK = 1, rNow[2] { 2, 2 }, pvRate = 1, kick2K = 1, loopK = 1; 
+    double ph = 0, phK = 1, panicV = 0, startJ = 0, pvK = 1, rNow[2] { 2, 2 }, pvRate = 1, kick2K = 1, loopK = 1; 
     // SPEED : reinjection courte en phase inversee ; CHAOS agite le retard de la boucle
     float loop (float in, float g)
     {
         lp += tune.lmHz / fs; if (lp >= 1.0) { lp -= 1.0; l0 = l1; l1 = rnd(); }
         const double m = l0 + (l1 - l0) * (0.5 - 0.5 * std::cos (kPi * lp));
-        const double d = std::min ((double) kFb - 8.0, std::max (4.0, fbN * loopK + loopMod * m)), i0 = std::floor (d), t = d - i0;
-        auto at = [&] (int k) { return (double) fb[(size_t) ((fbPos - (int) i0 - k) & (kFb - 1))]; };
-        const double a = at (-1), b = at (0), c = at (1), e = at (2);
-        double z = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
+        auto tap = [&] (double mm) {
+            const double d = std::min ((double) kFb - 8.0, std::max (4.0, fbN * loopK + loopMod * mm)), i0 = std::floor (d), t = d - i0;
+            auto at = [&] (int k) { return (double) fb[(size_t) ((fbPos - (int) i0 - k) & (kFb - 1))]; };
+            const double a = at (-1), b = at (0), c = at (1), e = at (2);
+            return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a))); };
+        double z = tap (m);
         z = lpz += (z - lpz) * (1.0 - tune.lmTone);
         const double y = in - g * z;
         fb[(size_t) fbPos] = std::abs (y) < 1.0e-20 ? 0.0f : (float) y; fbPos = (fbPos + 1) & (kFb - 1);
@@ -133,12 +140,13 @@ public:
     // ratio : transposition de base (1..4) ; chaosC : cents ; g : reinjection
     float tick (double ratio, double chaosC, float g)
     {
-        phase += std::max (0.2 * (ratio - 1.0), 0.5 * (rNow[0] + rNow[1]) - 1.0) / window;
+        const double pvn = 0.5 * ratio * (head[0].pv + head[1].pv);
+        phase += std::max (0.2 * (ratio - 1.0), ratio - 1.0 + tune.phPan * pvn + tune.phFree * (0.5 * (rNow[0] + rNow[1]) - ratio - pvn)) / window;
         if (phase >= 1.0) phase -= 1.0;
         double out = 0;
         // PANIC : la vitesse de lecture varie au hasard, sans a-coup, presque pareil pour les deux tetes : la hauteur bouge sans distordre
         lfo += tune.pvHz * pvRate / fs; const bool draw = lfo >= 1.0; if (draw) { lfo -= 1.0; v0 = v1; v1 = rnd(); }
-        const double sm = 0.5 - 0.5 * std::cos (kPi * lfo), shared = v0 + (v1 - v0) * sm;
+        const double sm = 0.5 - 0.5 * std::cos (kPi * lfo); ph += (v1 - ph) * phK; const double shared = ph;
         for (int k = 0; k < 2; ++k)
         {
             auto& h = head[k];
@@ -246,14 +254,14 @@ public:
                 chaosC = tune.chaosMax * p.calChaos * std::pow ((double) chs, tune.chaosPow);
                 fbG = (float) std::min (0.985, tune.fbMax * p.calSpeed * std::pow ((double) sp, tune.fbPow));
                 if (p.calGateRel != gateRelK) { gateRelK = p.calGateRel; gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * gateRelK * fs))); }
-                { const double u = std::max (0.0, ((double) sp - tune.fbTrimFrom) / (1.0 - tune.fbTrimFrom)); fbTrim = dbToGain ((float) (tune.fbTrimDb * u * u + tune.fbMidDb * 4.0 * sp * (1.0 - sp) + tune.panicDb * pa * pa * std::min (1.0, 2.0 * chs) + p.calWetDb)); }
+                { const double u = std::max (0.0, ((double) sp - tune.fbTrimFrom) / (1.0 - tune.fbTrimFrom)); fbTrim = dbToGain ((float) (tune.fbTrimDb * u * u + tune.fbMidDb * 4.0 * sp * (1.0 - sp) + tune.fbChaosDb * std::min (1.0, 1.8 * chs) * std::clamp (((double) sp - 0.4) / 0.2, 0.0, 1.0) + tune.panicDb * pa * pa * std::min (1.0, 2.0 * chs) + p.calWetDb)); }
                 wetG = bl; dryG = 0.9716f * (1.0f - bl);                      // melange lineaire
             }
             // gate commun aux deux voies
             float pk = 0; for (int c = 0; c < numCh; ++c) { io[c][i] *= gi; pk = std::max (pk, std::abs (io[c][i])); }
             env = std::max (pk, env * envK);
             if (! gateOn || env >= thr) hold = holdN; else if (hold > 0) --hold;
-            gate += ((hold > 0 ? 1.0f : 0.0f) - gate) * (hold > 0 ? gUp : gDn);
+            gate += ((hold > 0 ? 1.0f : 0.0f) - gate) * (hold > 0 ? gUp : gate < gCut ? gUp : gDn);   // sous -65 dB, silence franc
 
             // montee reguliere en demi-tons, retour immediat
             if (p.octave != oct)
@@ -286,7 +294,7 @@ private:
     double fs = 48000, semis = 0, from = 0, dest = 0, glide = 1, ratio = 1, ratioOf = 0, chaosC = 0;
     Channel ch[2]; Rolloff roll[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed;
     float gateRelK = 1;
-    float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbG = 0, fbTrim = 1, wetG = 1, dryG = 0, gFloor = 0, rest = 1;
+    float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbG = 0, fbTrim = 1, wetG = 1, dryG = 0, gFloor = 0, gCut = 0.00056f, rest = 1;
     int hold = 0, holdN = 1, oct = 0; unsigned ctr = 0; bool first = true;
 };
 } // namespace noize
