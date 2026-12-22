@@ -26,15 +26,10 @@ inline const ArpPattern& arpPattern (int i)
         { "Fifths",  { 4, 8 }, { { 0, 7, 12, 7 }, { 0, 7, 12, 19, 24, 19, 12, 7 } } },
         { "Minor",   { 4, 8 }, { { 0, 3, 7, 12 }, { 0, 3, 7, 12, 15, 19, 24, 19 } } },
         { "Major",   { 4, 8 }, { { 0, 4, 7, 12 }, { 0, 4, 7, 12, 16, 19, 24, 19 } } },
-        { "Horror",  { 4, 8 }, { { 0, 6, 1, 12 }, { 0, 6, 13, 12, 18, 1, 24, 13 } } },
-        { "Random",  { 4, 8 }, { { 0, 12, 7, 12 }, { 0, 12, 7, 24, 19, 12, 24, 7 } } },
-        // sans logique : les notes ne viennent d'aucune liste, voir Engine::draw
-        { "No Logic",   { 8, 8 }, {} },        // n'importe quel demi-ton
-        { "No Rhythm",  { 8, 8 }, {} },        // et n'importe quelle duree, sur la grille des demi-pas
-        { "Total Mess", { 8, 8 }, {} } };      // faux, sous la note aussi, durees libres, glissades
-    return t[std::clamp (i, 0, 8)];
+        { "Horror",  { 4, 8 }, { { 0, 6, 1, 12 }, { 0, 6, 13, 12, 18, 1, 24, 13 } } } };
+    return t[std::clamp (i, 0, 4)];
 }
-constexpr int numArpPatterns = 9, firstRandomArp = 5;
+constexpr int numArpPatterns = 5, arpCustom = 5, kArpMax = 16, kArpRest = 99;     // arpCustom : motif dessine par l'utilisateur ; kArpRest : silence
 
 struct Params
 {
@@ -51,7 +46,7 @@ struct Params
     float sub = 0.0f;                                 // 0..1 : octave en dessous, pendant l'effet
     float lfoHz = 0.0f, lfoPhase = -1.0f;             // balayage de SPEED cale sur le tempo (0 = libre), phase de l'hote (-1 = inconnue)
     float calPanic = 1, calPanicRate = 1, calChaos = 1, calSpeed = 1, calLoop = 1, calKick2 = 1, calWetDb = 0, calGateRel = 1;
-    bool arp = false; int arpPattern = 0; double arpStepMs = 125, arpPos = -1;     // arpPos : place dans le morceau, en pas (-1 = libre)
+    bool arp = false; int arpPattern = 0; double arpStepMs = 125, arpPos = -1; int arpLen = 4, arpSteps[kArpMax] { 0, 12, 7, 12 };     // arpPos : place dans le morceau, en pas (-1 = libre)
 };
 
 // constantes identifiees sur des sons purs et des impulsions enregistres avec dans REAPER (22 dec. 2026)
@@ -371,7 +366,7 @@ public:
         fs = sampleRate;
         os = fs < 60000.0 ? 2 : 1; fi = fs * os;                            // calcul interne vers 88-96 kHz
         for (int c = 0; c < 2; ++c) { ch[c].prepare (fs, os, seed + 17u * (uint32_t) c, tune); ch[c].main.base = ch[c].second.base = tune.delayMs * 0.001 * fi - tune.fbMs * 0.001 * fi - (os > 1 ? tune.bandLag : 0.0); roll[c].prepare (fs); }
-        bothG = 0; arpOn = false; arpIdx = 0; arpRng = seed * 2654435761u + 99u; lastNote = -99; for (auto& v : arpNotes) v = kNoNote;
+        bothG = 0; arpOn = false; arpIdx = 0; restG = 1; restTo = 1; restK = (float) (1.0 - std::exp (-1.0 / (0.0015 * fs)));
         for (auto* s : { &sIn, &sOut, &sBlend, &sPanic, &sChaos, &sSpeed, &sSub }) { s->prepare (fs, 25.0); s->snap (0); }
         sBlend.prepare (fs, 18.0); sOut.prepare (fs, 65.0); sIn.prepare (fs, 52.0); first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
         envK = (float) std::exp (-1000.0 / (tune.gateEnvMs * fs)); wetUp = (float) (1.0 / (0.003 * fs)); wetDn = (float) (1.0 / (0.002 * fs));
@@ -379,7 +374,6 @@ public:
         gateRelK = 1; holdN = (int) (tune.gateHoldMs * 0.001 * fs); gFloor = dbToGain ((float) tune.gateFloorDb); rest = dbToGain ((float) tune.restDb);
     }
     int arpStep() const { return arpOn ? arpIdx : -1; }              // pas en cours (affichage)
-    static constexpr float kNoNote = -99.0f; float arpNotes[8] {};   // notes tirees au hasard (affichage)
     float gateOpen() const { return gate; }
     float shiftNow() const { return (float) (semis / 24.0); }       // 0..1 : hauteur atteinte (animation)
 
@@ -394,26 +388,12 @@ public:
         const bool gateOn = p.gateDb > -89.5f; const float thr = dbToGain (-90.24f + 91.63f * gx);
         const auto& pat = arpPattern (p.arpPattern); const int po = p.octave == 2 ? 1 : 0;
         const double arpLen = std::max (0.02 * fs, p.arpStepMs * 0.001 * fs);
-        const int wild = p.arpPattern - firstRandomArp;                       // 0 = Random, 1 = No Logic, 2 = No Rhythm, 3 = Total Mess
-        const double grid = wild == 2 ? 0.5 * arpLen : arpLen;                // les demi-pas de No Rhythm restent sur la grille ; Total Mess n'en a pas
-        auto dice = [&] { return (double) ((arpRng = arpRng * 1664525u + 1013904223u) >> 12) / 1048576.0; };
-        auto pitch = [&]
+        const bool own = p.arpPattern >= arpCustom; const int count = own ? std::clamp (p.arpLen, 1, kArpMax) : pat.n[po];
+        auto pitch = [&]                                                      // motif personnel : tel quel sur +1, une octave plus haut sur +2 ; un silence garde la hauteur
         {
-            if (wild < 0) return (double) pat.step[po][arpIdx % pat.n[po]];
-            const int top = po == 1 ? 24 : 12; double v = 0;
-            for (int k = 0; k < 6; ++k)                                       // jamais deux fois la meme note de suite
-            {
-                v = wild == 0 ? (double) pat.step[po][(int) (dice() * pat.n[po])] : wild < 3 ? std::floor (dice() * (top + 1)) : -12.0 + dice() * (top + 12);
-                if (std::abs (v - lastNote) > 0.5) break;
-            }
-            lastNote = v; arpNotes[arpIdx & 7] = (float) v; return v;
-        };
-        auto length = [&]                                                     // duree du pas, et glissade de Total Mess
-        {
-            stepGlide = 0;
-            if (wild == 2) { static const double d[] { 0.5, 0.5, 0.5, 1, 1, 1.5, 2 }; return arpLen * d[(int) (dice() * 7)]; }
-            if (wild == 3) { const double l = arpLen * 0.25 * std::pow (10.0, dice()); if (dice() < 0.4) stepGlide = 1000.0 * l / fs * (0.3 + 0.7 * dice()); return l; }
-            return arpLen;
+            const int v = own ? p.arpSteps[arpIdx % count] : pat.step[po][arpIdx % count];
+            restTo = v == kArpRest ? 0.0f : 1.0f;
+            return v == kArpRest ? dest : (double) v + (own && po == 1 ? 12.0 : 0.0);
         };
         for (int i = 0; i < n; ++i)
         {
@@ -456,21 +436,22 @@ public:
             const bool want = p.arp && oct != 0;
             if (want != arpOn)
             {
-                if (want) { arpIdx = 0; for (auto& v : arpNotes) v = kNoNote; arpLeft = length(); if (p.arpPos >= 0 && wild < 2) { const double q = p.arpPos + i / arpLen; arpLeft = (1.0 - (q - std::floor (q))) * arpLen; if (arpLeft < 0.4 * arpLen) arpLeft += arpLen; } from = semis; dest = pitch(); glide = 0; if (wet <= 0) semis = from = dest; }
-                else if (oct != 0) { from = semis; dest = target; glide = 0; }
+                if (want) { arpIdx = 0; arpLeft = arpLen; if (p.arpPos >= 0) { const double q = p.arpPos + i / arpLen; arpLeft = (1.0 - (q - std::floor (q))) * arpLen; if (arpLeft < 0.4 * arpLen) arpLeft += arpLen; } from = semis; dest = pitch(); glide = 0; if (wet <= 0) { semis = from = dest; restG = restTo; } }
+                else { restTo = 1; if (oct != 0) { from = semis; dest = target; glide = 0; } }
                 arpOn = want;
             }
             else if (arpOn)
             {
-                if (i == 0 && p.arpPos >= 0 && wild < 3) { const double q = p.arpPos * arpLen / grid, rem = (1.0 - (q - std::floor (q))) * grid; double e = rem - arpLeft; e -= grid * std::round (e / grid); arpLeft += e; if (arpLeft < 1.0) arpLeft += grid; }
-                if ((arpLeft -= 1.0) <= 0.0) { arpLeft += length(); arpIdx = (arpIdx + 1) % pat.n[po]; from = semis; dest = pitch(); glide = 0; }
+                if (i == 0 && p.arpPos >= 0) { const double rem = (1.0 - (p.arpPos - std::floor (p.arpPos))) * arpLen; double e = rem - arpLeft; e -= arpLen * std::round (e / arpLen); arpLeft += e; if (arpLeft < 1.0) arpLeft += arpLen; }
+                if ((arpLeft -= 1.0) <= 0.0) { arpLeft += arpLen; arpIdx = (arpIdx + 1) % count; from = semis; dest = pitch(); glide = 0; }
             }
             if (oct != 0)
             {
-                const double ms = arpOn ? std::max (stepGlide, std::min ((double) p.riseMs, 1000.0 * arpLen / fs)) : (double) p.riseMs;      // en arpege, RISE glisse d'une note a l'autre
+                const double ms = arpOn ? std::min ((double) p.riseMs, 1000.0 * arpLen / fs) : (double) p.riseMs;      // en arpege, RISE glisse d'une note a l'autre
                 glide = ms < 0.5 ? 1.0 : std::min (1.0, glide + 1000.0 / (ms * fs));
                 semis = from + (dest - from) * glide;
             }
+            restG += restK * (restTo - restG);
             wet = oct != 0 ? std::min (1.0f, wet + wetUp) : std::max (0.0f, wet - wetDn);
             if (semis != ratioOf || p.clean != cleanOf)
             {
@@ -499,7 +480,7 @@ public:
                 {
                     float s = ch[c].block (shifted) * fbTrim;
                     if (sb > 1.0e-4f) s += sb * ch[c].subTick();
-                    y = dOut * (1.0f - wet) + (dry * dryG + s * wetG) * wet;
+                    y = dOut * (1.0f - wet) + (dry * dryG + s * wetG * restG) * wet;
                 }
                 io[c][i] = y * go;
             }
@@ -509,7 +490,7 @@ public:
 private:
     int os = 2; double fi = 96000, ratio2 = 1, fs = 48000, semis = 0, from = 0, dest = 0, glide = 1, ratio = 1, ratioOf = 0;
     Channel ch[2]; Rolloff roll[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed, sSub;
-    bool arpOn = false; int arpIdx = 0; double arpLeft = 0, lastNote = -99, stepGlide = 0; uint32_t arpRng = 12345;
+    bool arpOn = false; int arpIdx = 0; double arpLeft = 0; float restG = 1, restTo = 1, restK = 0.01f;
     float gateRelK = 1, bothG = 0;
     float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbTrim = 1, wetG = 1, dryG = 0, gFloor = 0, gCut = 0.00056f, rest = 1;
     int hold = 0, holdN = 1, oct = 0; unsigned ctr = 0; bool first = true, cleanOf = false;

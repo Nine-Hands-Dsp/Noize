@@ -34,7 +34,18 @@ public:
     void setRiseTiming (int i);
     static constexpr int numArpRates = 7;
     static const char* arpRateName (int i);
-    std::atomic<float> arpNotes[8] {};                        // notes tirees au hasard
+    // motif personnel : 1 a 16 pas de -12 a +24 demi-tons (noize::kArpRest = silence) ; les motifs nommes sont communs a tous les projets
+    static constexpr int arpMax = noize::kArpMax;
+    std::atomic<int> arpLen { 4 }, arpSteps[arpMax];
+    juce::String arpName;                                     // thread de messages
+    juce::String arpText() const;
+    void setArp (const juce::String& steps, const juce::String& name);
+    static juce::File arpFile();
+    juce::StringArray arpNames() const;
+    bool arpIsSaved (const juce::String& n) const { return n.isNotEmpty() && arpNames().contains (n); }
+    bool saveArp (const juce::String& name);
+    bool loadArp (const juce::String& name);
+    bool deleteArp (const juce::String& name);
     std::atomic<int> arpStep { -1 };                          // pas en cours, pour la facade
     static const char* id (int i);
     static const char* label (int i);

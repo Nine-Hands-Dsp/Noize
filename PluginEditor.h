@@ -5,6 +5,7 @@
 #include "NHKnob.h"
 #include "NineHandsMenu.h"
 #include "NineHandsWindow.h"
+#include "ArpEditor.h"
 
 //==============================================================================
 // NOIZE : pedale double. Le fond (boitier, encre, jacks, footswitchs, ombres) est une image ; la serigraphie, le nom
@@ -50,6 +51,11 @@ private:
     void drawBar (juce::Graphics&);
     void drawArp (juce::Graphics&);
     void addArpItems (juce::PopupMenu&);
+    void placeArpEditor();
+    std::unique_ptr<ArpEditor> arpEditor;
+public:
+    void openArpEditor (bool open);                                         // panneau de dessin du motif
+private:
     void flash (const juce::String&, double seconds = 2.5);
     void stepPreset (int);
     void showPresetMenu();
@@ -70,7 +76,7 @@ private:
     double lastPaintMs = 0, askedMs = 0, scaleMs = 0, rendererMs = 0, glowMs = 0;
 
     int glowPc = 100, shownMode = 0, serial = 0, footDown = -1;
-    int drawnArpKey = -2;
+    juce::String drawnArpKey;
     float ring[2] {}, drawnRing[2] { -1, -1 }, last[NoizeProcessor::numParams] {};
     double toggleMidUntil = 0, statusUntil = 0, learnUntil = 0; bool drawnMoving = false; int drawnMode = -1, drawnFoot = -1;
     juce::String status, learnText, drawnStatus, drawnPreset; float statusAlpha = 0, drawnAlpha = -1;

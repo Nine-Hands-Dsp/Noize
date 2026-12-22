@@ -1,5 +1,13 @@
 # Changelog Noize
 
+## 3.2.0 (23/12/2026)
+Motif personnel pour l'arpégiateur, à la place des motifs au hasard.
+- Edit my pattern : un panneau pour dessiner son motif, de 1 à 16 pas, de -12 à +24 demi-tons, silences compris. On l'entend pendant qu'on le dessine.
+- Save, Load, Delete : les motifs nommés sont communs à tous les projets. Le motif en cours est aussi gardé dans le projet et dans les presets User.
+- +1 joue le motif tel quel, +2 une octave plus haut.
+- Random, No Logic, No Rhythm et Total Mess sont retirés. Un projet qui les utilisait joue le motif personnel.
+- Façade : le mot ARP est plus grand.
+
 ## 3.1.0 (22/12/2026)
 Trois motifs sans logique pour l'arpégiateur.
 - No Logic : n'importe quel demi-ton, à chaque pas.
