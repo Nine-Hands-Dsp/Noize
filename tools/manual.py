@@ -56,7 +56,7 @@ F = [NextPageTemplate('p'), Spacer(1, 1), PageBreak(), P('1. Présentation', 'h1
  PageBreak(), P('4. Les commandes', 'h1')]
 for h, t in [('PANIC (0 à 100 %)', 'Fait varier la vitesse de lecture du son, très vite et au hasard. Discret jusqu’à la moitié, il rend ensuite la hauteur de plus en plus instable, sans salir le son.'),
  ('CHAOS (0 à 100 %)', 'Le son transposé est découpé en petits grains. CHAOS donne à chacun une hauteur tirée au hasard, avec un coup de hauteur au départ qui retombe vers la note. Les tirages sont différents à gauche et à droite : plus vous montez, plus le son est large.'),
- ('SPEED (0 à 100 %)', 'Renvoie le son dans une boucle de 3 millisecondes. Le timbre se creuse puis résonne comme un tube ; tout en haut, la résonance est très forte. Plus CHAOS est haut, plus elle ondule.'),
+ ('SPEED (0 à 100 %)', 'Fait tourner le son de la guitare dans une boucle de 6 millisecondes avant de le transposer. Le timbre se creuse puis résonne comme un tube ; tout en haut, la résonance est très forte. Plus CHAOS est haut, plus elle ondule.'),
  ('RISE (0 à 1,5 s)', 'Temps que met la hauteur pour atteindre l’octave. La montée est régulière en demi-tons. À midi, elle dure 150 ms. Le retour est immédiat.'),
  ('INPUT et OUTPUT (−24 à +24 dB)', 'Niveaux avant et après l’effet. Ils agissent aussi quand l’effet est au repos.'),
  ('GATE (OFF, puis −90 à 0 dB)', 'Coupe le son quand la guitare passe sous le seuil. Il agit aussi au repos. Il est utile parce que l’octave rend le souffle plus audible.'),

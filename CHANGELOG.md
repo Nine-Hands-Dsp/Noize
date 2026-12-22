@@ -1,5 +1,12 @@
 # Changelog Noize
 
+## 1.6.0 (22/12/2026)
+- Speed : résonances aux bonnes fréquences à +2 octaves aussi, niveau plus juste quand Chaos est à zéro.
+- Speed : l'ondulation lente du volume en haut de course est nettement plus marquée, la résonance dure plus longtemps au maximum ; Panic l'agite aussi un peu.
+- Chaos : le point de départ de chaque grain varie au hasard (jusqu'à 3 ms) ; niveau et ondulation plus justes dès les premiers pour cent.
+- Panic : un peu moins large entre 50 et 95 % et plus rapide.
+- Input et Output : lissage plus long (environ 70 ms).
+
 ## 1.5.0 (22/12/2026)
 - Moteur revu.
 - Panic : la hauteur bouge autant qu'avant, sans distordre ; le niveau monte de 1,6 dB en haut de course.
