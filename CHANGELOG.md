@@ -1,5 +1,10 @@
 # Changelog Noize
 
+## 1.7.0 (22/12/2026)
+- Réglages cachés d'étalonnage, absents de la façade et des presets, visibles seulement dans la liste d'automation du DAW : Cal Panic, Cal Panic Rate, Cal Chaos, Cal Speed, Cal Loop, Cal Kick 2, Cal Wet et Cal Gate Release.
+- À leur valeur de départ (x1,000 ou +0,00 dB), le son est exactement celui de la 1.6.0.
+- Klone 1.5 les règle lui-même pendant une comparaison avec The Noise et indique les valeurs trouvées, qui deviendront les nouvelles valeurs de Noize.
+
 ## 1.6.0 (22/12/2026)
 - Speed : la boucle est maintenant placée avant la transposition (6 ms au lieu de 3 ms après), comme sur The Noise. Les résonances tombent aux bonnes fréquences à +2 octaves aussi, et le niveau suit The Noise à 0,3 dB près quand Chaos est à zéro.
 - Speed : l'ondulation lente du volume en haut de course est nettement plus marquée, la résonance dure plus longtemps au maximum ; Panic l'agite aussi un peu.

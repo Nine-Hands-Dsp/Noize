@@ -26,6 +26,8 @@ struct Params
     float gateDb = -90.0f;                            // <= -90 : coupe
     float blend = 1.0f;                               // 0..1
     int   octave = 0;                                 // 0 = repos, 1 ou 2
+    // etalonnage (reglages caches, 1 = valeurs de Tune) : PANIC, cadence de PANIC, CHAOS, reinjection SPEED, retard de la boucle, coup a +2, niveau traite (dB), fermeture du gate
+    float calPanic = 1, calPanicRate = 1, calChaos = 1, calSpeed = 1, calLoop = 1, calKick2 = 1, calWetDb = 0, calGateRel = 1;
 };
 
 // constantes calees sur les mesures
@@ -111,13 +113,13 @@ public:
     {
         buf[(size_t) (w & (size - 1))] = (float) aa[1].tick (aa[0].tick (x)); ++w;
     }
-    double panicV = 0, startJ = 0, pvK = 1, rNow[2] { 2, 2 }; 
+    double panicV = 0, startJ = 0, pvK = 1, rNow[2] { 2, 2 }, pvRate = 1, kick2K = 1, loopK = 1; 
     // SPEED : reinjection courte en phase inversee ; CHAOS agite le retard de la boucle
     float loop (float in, float g)
     {
         lp += tune.lmHz / fs; if (lp >= 1.0) { lp -= 1.0; l0 = l1; l1 = rnd(); }
         const double m = l0 + (l1 - l0) * (0.5 - 0.5 * std::cos (kPi * lp));
-        const double d = std::max (4.0, fbN + loopMod * m), i0 = std::floor (d), t = d - i0;
+        const double d = std::min ((double) kFb - 8.0, std::max (4.0, fbN * loopK + loopMod * m)), i0 = std::floor (d), t = d - i0;
         auto at = [&] (int k) { return (double) fb[(size_t) ((fbPos - (int) i0 - k) & (kFb - 1))]; };
         const double a = at (-1), b = at (0), c = at (1), e = at (2);
         double z = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
@@ -135,7 +137,7 @@ public:
         if (phase >= 1.0) phase -= 1.0;
         double out = 0;
         // PANIC : la vitesse de lecture varie au hasard, sans a-coup, presque pareil pour les deux tetes : la hauteur bouge sans distordre
-        lfo += tune.pvHz / fs; const bool draw = lfo >= 1.0; if (draw) { lfo -= 1.0; v0 = v1; v1 = rnd(); }
+        lfo += tune.pvHz * pvRate / fs; const bool draw = lfo >= 1.0; if (draw) { lfo -= 1.0; v0 = v1; v1 = rnd(); }
         const double sm = 0.5 - 0.5 * std::cos (kPi * lfo), shared = v0 + (v1 - v0) * sm;
         for (int k = 0; k < 2; ++k)
         {
@@ -166,7 +168,7 @@ private:
     {
         const double o2 = std::clamp ((ratio - 2.0) / 2.0, 0.0, 1.0);           // 0 a +1 octave, 1 a +2 octaves
         h.chaos = chaosC * (1.0 + (tune.chaos2 - 1.0) * o2) * rnd() - tune.chaosBias2 * o2 * std::min (1.0, chaosC / 15.0);   // a +2, CHAOS tire un peu vers le grave (mesure)
-        h.kick = chaosC * tune.kickRatio * (1.0 + (tune.kick2 - 1.0) * o2) * 0.5 * (rnd() + rnd()) * (2.0 * 0.6931471805599453 / 1200.0);   // deplacement du retard
+        h.kick = chaosC * tune.kickRatio * (1.0 + (tune.kick2 * kick2K - 1.0) * o2) * 0.5 * (rnd() + rnd()) * (2.0 * 0.6931471805599453 / 1200.0);   // deplacement du retard
         h.kk = std::exp (-1000.0 / ((tune.kickTauMs + (tune.kickTau2 - tune.kickTauMs) * o2) * fs));   // a +2, coup plus bref
         h.lastP = p;
         // retard de depart : fenetre nominale, allongee juste ce qu'il faut pour que la tete ne rattrape jamais l'ecriture
@@ -218,7 +220,7 @@ public:
         sBlend.prepare (fs, 18.0); sOut.prepare (fs, 80.0); sIn.prepare (fs, 40.0); first = true; semis = 0; oct = 0; wet = 0; env = 0; gate = 1; hold = 0;
         envK = (float) std::exp (-1000.0 / (tune.gateEnvMs * fs)); wetUp = (float) (1.0 / (0.003 * fs)); wetDn = (float) (1.0 / (0.002 * fs));
         gUp = (float) (1.0 - std::exp (-1.0 / (0.0015 * fs))); gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * fs)));
-        holdN = (int) (tune.gateHoldMs * 0.001 * fs); gFloor = dbToGain ((float) tune.gateFloorDb); rest = dbToGain ((float) tune.restDb);
+        gateRelK = 1; holdN = (int) (tune.gateHoldMs * 0.001 * fs); gFloor = dbToGain ((float) tune.gateFloorDb); rest = dbToGain ((float) tune.restDb);
     }
     float gateOpen() const { return gate; }
     float shiftNow() const { return (float) (semis / 24.0); }       // 0..1 : hauteur atteinte (animation)
@@ -240,10 +242,11 @@ public:
             if ((ctr++ & 15) == 0)
             {
                 for (int c = 0; c < numCh; ++c) ch[c].startJ = 0.5 * tune.sjMs * 0.001 * fs * (chs > 0 ? std::pow ((double) chs, tune.sjPow) : 0.0), ch[c].loopMod = 0.001 * fs * (tune.lmMs * std::pow ((double) chs, tune.lmPow) + tune.lmPanMs * pa);
-                for (int c = 0; c < numCh; ++c) ch[c].panicV = tune.pvAmt * std::pow ((double) pa, tune.pvPow);
-                chaosC = tune.chaosMax * std::pow ((double) chs, tune.chaosPow);
-                fbG = (float) (tune.fbMax * std::pow ((double) sp, tune.fbPow));
-                { const double u = std::max (0.0, ((double) sp - tune.fbTrimFrom) / (1.0 - tune.fbTrimFrom)); fbTrim = dbToGain ((float) (tune.fbTrimDb * u * u + tune.fbMidDb * 4.0 * sp * (1.0 - sp) + tune.panicDb * pa * pa * std::min (1.0, 2.0 * chs))); }
+                for (int c = 0; c < numCh; ++c) { ch[c].panicV = tune.pvAmt * p.calPanic * std::pow ((double) pa, tune.pvPow); ch[c].pvRate = p.calPanicRate; ch[c].kick2K = p.calKick2; ch[c].loopK = p.calLoop; }
+                chaosC = tune.chaosMax * p.calChaos * std::pow ((double) chs, tune.chaosPow);
+                fbG = (float) std::min (0.985, tune.fbMax * p.calSpeed * std::pow ((double) sp, tune.fbPow));
+                if (p.calGateRel != gateRelK) { gateRelK = p.calGateRel; gDn = (float) (1.0 - std::exp (-1000.0 / (tune.gateRelMs * gateRelK * fs))); }
+                { const double u = std::max (0.0, ((double) sp - tune.fbTrimFrom) / (1.0 - tune.fbTrimFrom)); fbTrim = dbToGain ((float) (tune.fbTrimDb * u * u + tune.fbMidDb * 4.0 * sp * (1.0 - sp) + tune.panicDb * pa * pa * std::min (1.0, 2.0 * chs) + p.calWetDb)); }
                 wetG = bl; dryG = 0.9716f * (1.0f - bl);                      // melange lineaire
             }
             // gate commun aux deux voies
@@ -282,6 +285,7 @@ public:
 private:
     double fs = 48000, semis = 0, from = 0, dest = 0, glide = 1, ratio = 1, ratioOf = 0, chaosC = 0;
     Channel ch[2]; Rolloff roll[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed;
+    float gateRelK = 1;
     float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbG = 0, fbTrim = 1, wetG = 1, dryG = 0, gFloor = 0, rest = 1;
     int hold = 0, holdN = 1, oct = 0; unsigned ctr = 0; bool first = true;
 };
