@@ -1,5 +1,12 @@
 # Changelog Noize
 
+## 3.0.0 (22/12/2026)
+Nouveau moteur ; un arpégiateur s'ajoute.
+- Grain et distorsion de Chaos et Panic plus justes.
+- Speed : l'effet écoute la sortie de la boucle de 6 ms et non son entrée. Le balayage fait donc aussi varier la hauteur. L'écart de distorsion avec Speed et Chaos poussés disparaît.
+- Arpégiateur : ARP, sous le nom de la pédale. Six motifs (Octaves, Fifths, Minor, Major, Horror, Random), de la noire à la triple croche, calés sur le morceau. +1 reste dans une octave, +2 monte à deux. RISE fait glisser d'une note à l'autre.
+- MIDI Learn pour l'arpégiateur ; deux nouveaux presets, Octave Runner et Horror Arp.
+
 ## 2.2.0 (22/12/2026)
 Moteur affiné. Halo des footswitchs jaune.
 - Footswitchs : le halo prend la couleur du boîtier au lieu du rouge.

@@ -15,5 +15,5 @@ namespace layout
     constexpr float ringR = footR * 1.0775f, ringW = footR * 0.0674f;
     const juce::Rectangle<float> presetRect { 387.5f, 38.0f, 400.0f, 38.0f };
     constexpr float presetFont = 23.0f, arrowW = 34.0f, jackY = 452.0f;
-    const P titlePos { cx, 668.0f }, logoPos { cx, 845.0f }; constexpr float titleEm = 142.0f, logoW = 210.0f;
+    const P titlePos { cx, 668.0f }, logoPos { cx, 845.0f }, arpPos { cx, 806.0f }; constexpr float arpW = 190.0f, arpH = 30.0f, titleEm = 142.0f, logoW = 210.0f;
 }

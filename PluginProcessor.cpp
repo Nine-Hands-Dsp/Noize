@@ -21,7 +21,10 @@ const std::vector<NoizePreset>& NoizeProcessor::factoryPresets()
         // 2.1.0 : son propre, tempo, octave en dessous
         { "One Bar Riser",     0.15f, 0.10f, 0.20f,   0.0f, 1.00f, 1, 6, 0, 0.00f },
         { "Tempo Wobble",      0.20f, 0.55f, 0.80f,   0.0f, 1.00f, 0, 0, 2, 0.00f },
-        { "Heavy Stack",       0.00f, 0.00f, 0.00f,   0.0f, 0.50f, 1, 0, 0, 0.75f } };
+        { "Heavy Stack",       0.00f, 0.00f, 0.00f,   0.0f, 0.50f, 1, 0, 0, 0.75f },
+        // 3.0.0 : arpegiateur
+        { "Octave Runner",     0.00f, 0.00f, 0.00f,   0.0f, 1.00f, 1, 0, 0, 0.00f, 1, 3 },
+        { "Horror Arp",        0.20f, 0.30f, 0.35f,   0.0f, 1.00f, 0, 0, 0, 0.00f, 5, 3 } };
     return p;
 }
 
@@ -29,14 +32,14 @@ const char* NoizeProcessor::id (int i)
 {
     static const char* s[] = { "panic", "chaos", "speed", "rise", "input", "gate", "blend", "output", "mode", "oct1", "oct2", "midiFs",
                                "calPanic", "calPanicRate", "calChaos", "calSpeed", "calLoop", "calKick2", "calWet", "calGateRel",
-                               "sound", "riseSync", "speedSync", "sub", "both", "riseRhythm", "channels" };
+                               "sound", "riseSync", "speedSync", "sub", "both", "riseRhythm", "channels", "arp", "arpPattern", "arpRate" };
     return s[jlimit (0, (int) numParams - 1, i)];
 }
 const char* NoizeProcessor::label (int i)
 {
     static const char* s[] = { "Panic", "Chaos", "Speed", "Rise", "Input", "Gate", "Blend", "Output", "Hold / Latch", "+1 Octave", "+2 Octave", "MIDI Footswitch",
                                "Cal Panic", "Cal Panic Rate", "Cal Chaos", "Cal Speed", "Cal Loop", "Cal Kick 2", "Cal Wet", "Cal Gate Release",
-                               "Sound", "Rise Sync", "Speed Sync", "Sub Octave", "Both Octaves", "Rise Rhythm", "Channels" };
+                               "Sound", "Rise Sync", "Speed Sync", "Sub Octave", "Both Octaves", "Rise Rhythm", "Channels", "Arp", "Arp Pattern", "Arp Rate" };
     return s[jlimit (0, (int) numParams - 1, i)];
 }
 
@@ -46,6 +49,11 @@ const char* NoizeProcessor::syncName (int i)
     return s[jlimit (0, numSync - 1, i)];
 }
 
+const char* NoizeProcessor::arpRateName (int i)
+{
+    static const char* s[] = { "1/4", "1/8", "1/8 triplet", "1/16", "1/16 triplet", "1/32", "1/8 dotted" };
+    return s[jlimit (0, numArpRates - 1, i)];
+}
 const char* NoizeProcessor::riseName (int i)
 {
     static const char* s[] = { "Free", "1/16", "1/8", "1/4", "1/2", "3/4", "1 bar", "2 bars", "4 bars" };
@@ -105,6 +113,10 @@ AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pBoth), 1 }, label (pBoth), false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pRiseRhythm), 1 }, label (pRiseRhythm), StringArray { "0/0", "1/16", "1/8", "1/4", "1/2", "3/4", "1/1", "2/1" }, 2));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pChannels), 1 }, label (pChannels), StringArray { "Mono", "Stereo" }, 1));
+    StringArray pats, rates; for (int i = 0; i < noize::numArpPatterns; ++i) pats.add (noize::arpPattern (i).name); for (int i = 0; i < numArpRates; ++i) rates.add (arpRateName (i));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pArp), 1 }, label (pArp), false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pArpPattern), 1 }, label (pArpPattern), pats, 2));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pArpRate), 1 }, label (pArpRate), rates, 3));
     return { p.begin(), p.end() };
 }
 
@@ -201,6 +213,12 @@ void NoizeProcessor::handleEvent (const MidiMessage& m)
         {
             if (j < numKnobs)      { ramps[j].msb = v; knob (j, (float) v / 127.0f); }
             else if (j == pMode)   { queue (pMode, v >= 64 ? 1.0f : 0.0f); }
+            else if (learnParam (j) == pArp)
+            {
+                if (live (pMidiFs) < 0.5f) queue (pArp, v >= 64 ? 1.0f : 0.0f);      // pedalier a accrochage
+                else if (v >= 64 && prevArp < 64) queue (pArp, live (pArp) < 0.5f ? 1.0f : 0.0f);
+                prevArp = v;
+            }
             else if (learnParam (j) == pSub) { queue (pSub, jlimit (0.0f, 1.0f, ((float) v / 127.0f - 0.02f) / 0.96f)); }     // le moteur lisse
             else                   footFromMidi (j - pOct1, v);
             return;
@@ -256,6 +274,8 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
                 const double beats = syncBeats (q); p.lfoHz = (float) (bpm / (60.0 * beats));
                 if (ppq >= 0.0) { const double c = (ppq + from * bpm / (60.0 * sr)) / beats; p.lfoPhase = (float) (c - std::floor (c)); }
             }
+            p.arp = live (pArp) > 0.5f; p.arpPattern = roundToInt (live (pArpPattern));
+            { const double beats = arpBeats(); p.arpStepMs = beats * 60000.0 / bpm; p.arpPos = ppq >= 0.0 ? (ppq + from * bpm / (60.0 * sr)) / beats : -1.0; }
             p.octave = live (pOct2) > 0.5f ? 2 : live (pOct1) > 0.5f ? 1 : 0;
             p.calPanic = live (pCalPanic); p.calPanicRate = live (pCalPanicRate); p.calChaos = live (pCalChaos); p.calSpeed = live (pCalSpeed);
             p.calLoop = live (pCalLoop); p.calKick2 = live (pCalKick2); p.calWetDb = live (pCalWet); p.calGateRel = live (pCalGateRel);
@@ -275,6 +295,7 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
         if (meta.numBytes <= 3) handleEvent (meta.getMessage());
     }
     render (pos, n - pos);
+    arpStep.store (engine.arpStep(), std::memory_order_relaxed);
     midi.clear();
 }
 
@@ -303,6 +324,8 @@ void NoizeProcessor::setCurrentProgram (int i)
     const auto& p = factoryPresets()[(size_t) jlimit (0, getNumPrograms() - 1, i)];
     setPlain (pPanic, p.panic); setPlain (pChaos, p.chaos); setPlain (pSpeed, p.speed); setPlain (pRise, p.rise); setPlain (pBlend, p.blend);
     setPlain (pSound, (float) p.sound); setRiseTiming (p.riseSync); setPlain (pSpeedSync, (float) p.speedSync); setPlain (pSub, p.sub);
+    if (p.arp > 0) { setPlain (pArpPattern, (float) (p.arp - 1)); setPlain (pArpRate, (float) p.arpRate); }
+    setPlain (pArp, p.arp > 0 ? 1.0f : 0.0f);
     currentPreset = jlimit (0, getNumPrograms() - 1, i); edited = false; ++presetSerial;
 }
 // 2.1.0 : un seul reglage a 8 positions (libre, 1/16, 1/8, 1/4, 1/2, 1, 2, 4 mesures)
@@ -320,7 +343,7 @@ bool NoizeProcessor::loadUser (int s)
         for (auto* e : root->getChildIterator())
             if (e->getIntAttribute ("slot") == s)
             {
-                for (int i : { (int) pSound, (int) pRiseSync, (int) pSpeedSync, (int) pSub })
+                for (int i : { (int) pSound, (int) pRiseSync, (int) pSpeedSync, (int) pSub, (int) pArp })
                     if (! e->hasAttribute (id (i))) setPlain (i, 0.0f);
                 if (e->hasAttribute (id (pRiseSync)) && ! e->hasAttribute (id (pRiseRhythm))) setRiseTiming (riseFrom210 (roundToInt (e->getDoubleAttribute (id (pRiseSync)))));
             }
