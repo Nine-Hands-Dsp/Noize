@@ -27,10 +27,11 @@ public:
     static constexpr int learnParam (int j) { return j < pMidiFs ? j : j == 11 ? (int) pSub : (int) pArp; }
     static constexpr int numSync = 8;                         // 0 = libre, puis 1/16 ... 4 mesures
     static const char* syncName (int i);
-    // montee au tempo : 0 = libre (potard RISE), 1..7 = rythmes (1/16... 2/1), 8 = 4 mesures
-    static constexpr int numRise = 9;
+    // montee au tempo : 0 = libre (potard RISE), 1..7 = rythmes (1/16... 2/1), 8 = 4 mesures, 9 = 1/64, 10 = 1/32
+    static constexpr int numRise = 11;
     static const char* riseName (int i);
-    int riseTiming() const { const int s = juce::roundToInt (plain (pRiseSync)); return s == 0 ? 0 : s == 1 ? 8 : juce::roundToInt (plain (pRiseRhythm)); }
+    int riseTiming() const { const int s = juce::roundToInt (plain (pRiseSync)); return s == 0 ? 0 : s == 1 ? 8 : riseOf (juce::roundToInt (plain (pRiseRhythm))); }
+    static int riseOf (int rhythm) { return rhythm >= 8 ? rhythm + 1 : rhythm; }          // Rise Rhythm : 8 = 1/64, 9 = 1/32
     void setRiseTiming (int i);
     static constexpr int numArpRates = 7;
     static const char* arpRateName (int i);
@@ -149,7 +150,7 @@ private:
     {
         static const double b[] { 0, 0.25, 0.5, 1, 2, 3 };
         const int s = juce::roundToInt (live (pRiseSync)), r = juce::roundToInt (live (pRiseRhythm));
-        return s == 0 ? -1.0 : s == 1 ? barBeats * 4 : r <= 5 ? b[juce::jmax (0, r)] : barBeats * (r - 5);
+        return s == 0 ? -1.0 : s == 1 ? barBeats * 4 : r >= 8 ? (r == 8 ? 0.0625 : 0.125) : r <= 5 ? b[juce::jmax (0, r)] : barBeats * (r - 5);
     }
     int prevCC[2] {}, prevArp = 0;
     juce::int64 clock = 0;

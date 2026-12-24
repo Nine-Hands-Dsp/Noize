@@ -1,5 +1,9 @@
 # Changelog Noize
 
+## 3.4.0 (24/12/2026)
+- Rise timing : 1/64 et 1/32 ajoutés, pour des montées très courtes calées au tempo. Dans le DAW, ils sont aussi dans Rise Rhythm.
+- Les projets et les automations déjà enregistrés gardent leur rythme.
+
 ## 3.3.0 (24/12/2026)
 Un son différent sur chaque footswitch.
 - Clic droit sur un footswitch : octave +1 ou +2 au choix, et n'importe quel preset d'usine ou User. Chaque footswitch garde ses propres réglages PANIC, CHAOS, SPEED, RISE, BLEND, son, calages au tempo, octave en dessous et arpège.

@@ -56,6 +56,7 @@ private:
     void placeArpEditor();
     std::unique_ptr<ArpEditor> arpEditor;
 public:
+    void handleMenu (int r);
     void openArpEditor (bool open);                                         // panneau de dessin du motif
 private:
     void flash (const juce::String&, double seconds = 2.5);
@@ -63,7 +64,6 @@ private:
     void showPresetMenu();
     void showContextMenu (int learnIdx);
     void addPresetMenus (juce::PopupMenu&);
-    void handleMenu (int r);
     void releaseFeet();
 
     NoizeProcessor& proc;

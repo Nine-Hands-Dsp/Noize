@@ -57,14 +57,30 @@ const char* NoizeProcessor::arpRateName (int i)
 }
 const char* NoizeProcessor::riseName (int i)
 {
-    static const char* s[] = { "Free", "1/16", "1/8", "1/4", "1/2", "3/4", "1 bar", "2 bars", "4 bars" };
+    static const char* s[] = { "Free", "1/16", "1/8", "1/4", "1/2", "3/4", "1 bar", "2 bars", "4 bars", "1/64", "1/32" };
     return s[jlimit (0, numRise - 1, i)];
 }
 void NoizeProcessor::setRiseTiming (int i)
 {
-    if (i >= 1 && i <= 7) setPlain (pRiseRhythm, (float) i);
+    if (i >= 1 && i != 8) setPlain (pRiseRhythm, (float) (i > 8 ? i - 1 : i));
     setPlain (pRiseSync, i <= 0 ? 0.0f : i == 8 ? 1.0f : 2.0f);
 }
+
+// Rise Rhythm : 1/64 et 1/32 ajoutes en fin de liste (les projets gardent leur numero) et places, pour l'hote, entre 0/0 et 1/16 :
+// les positions des anciens choix (k/7) ne bougent pas, une automation deja ecrite reste juste.
+struct RiseRhythmParam : AudioParameterChoice
+{
+    RiseRhythmParam (const ParameterID& i, const String& n, int def)
+        : AudioParameterChoice (i, n, { "0/0", "1/16", "1/8", "1/4", "1/2", "3/4", "1/1", "2/1", "1/64", "1/32" }, def), dflt ((float) def / 7.0f),
+          map (0.0f, 9.0f,
+               [] (float, float, float v) { const int k = roundToInt (jlimit (0.0f, 1.0f, v) * 21.0f); return k == 1 ? 8.0f : k == 2 ? 9.0f : (float) roundToInt ((float) k / 3.0f); },
+               [] (float, float, float v) { const int r = roundToInt (v); return r == 8 ? 1.0f / 21.0f : r == 9 ? 2.0f / 21.0f : jlimit (0.0f, 1.0f, (float) r / 7.0f); },
+               [] (float, float, float v) { return (float) jlimit (0, 9, roundToInt (v)); }) { map.interval = 1.0f; }
+    const NormalisableRange<float>& getNormalisableRange() const override { return map; }
+    float getDefaultValue() const override { return dflt; }
+    int getNumSteps() const override { return 22; }
+    float dflt; NormalisableRange<float> map;
+};
 
 AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
 {
@@ -112,7 +128,7 @@ AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pSpeedSync), 1 }, label (pSpeedSync), sync, 0));
     flt (pSub, unit, 0.0f, [] (float v, int) { return v < 0.005f ? String ("OFF") : String (roundToInt (v * 100.0f)) + " %"; }, [] (const String& s) { return s.containsIgnoreCase ("off") ? 0.0f : s.getFloatValue() * 0.01f; });
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pBoth), 1 }, label (pBoth), false));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pRiseRhythm), 1 }, label (pRiseRhythm), StringArray { "0/0", "1/16", "1/8", "1/4", "1/2", "3/4", "1/1", "2/1" }, 2));
+    p.push_back (std::make_unique<RiseRhythmParam> (ParameterID { id (pRiseRhythm), 1 }, label (pRiseRhythm), 2));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id (pChannels), 1 }, label (pChannels), StringArray { "Mono", "Stereo" }, 1));
     StringArray pats, rates; for (int i = 0; i < noize::numArpPatterns; ++i) pats.add (noize::arpPattern (i).name); pats.add ("Custom"); pats.add ("Random"); for (int i = 0; i < numArpRates; ++i) rates.add (arpRateName (i));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { id (pArp), 1 }, label (pArp), false));
