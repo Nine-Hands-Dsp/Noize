@@ -498,9 +498,9 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
             NineHandsMenu::addItem (sp, 420 + i, i == 0 ? String ("Free  (SPEED knob)") : String (Pr::syncName (i)), icoDot, true, ss == i);
             if (i == 0) sp.addSeparator();
         }
-        for (int i = 0; i < Pr::numRise; ++i)
+        for (int i : { 0, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8 })
         {
-            NineHandsMenu::addItem (ri, 410 + i, i == 0 ? String ("Free  (RISE knob)") : String (Pr::riseName (i)), icoDot, true, rs == i);
+            NineHandsMenu::addItem (ri, 490 + i, i == 0 ? String ("Free  (RISE knob)") : String (Pr::riseName (i)), icoDot, true, rs == i);
             if (i == 0) ri.addSeparator();
         }
         m.addSubMenu ("Rise timing", ri); m.addSubMenu ("Speed sweep timing", sp);
@@ -548,7 +548,7 @@ void NoizeEditor::handleMenu (int r)
     else if (r > 200 && r < 300) proc.loadUser (r - 200);
     else if (r > 300 && r < 400) { if (proc.saveUser (r - 300)) flash ("Saved  User " + String (r - 300)); }
     else if (r == 400 || r == 401) proc.setPlain (Pr::pSound, (float) (r - 400));
-    else if (r >= 410 && r < 410 + Pr::numRise) proc.setRiseTiming (r - 410);
+    else if (r >= 490 && r < 490 + Pr::numRise) proc.setRiseTiming (r - 490);
     else if (r == 460 || r == 461) proc.setPlain (Pr::pArp, (float) (r - 460));
     else if (r == 476) openArpEditor (true);
     else if (r >= 600 && r < 700) { if (const auto n = proc.arpNames(); r - 600 < n.size() && proc.loadArp (n[r - 600])) { proc.setPlain (Pr::pArpPattern, (float) noize::arpCustom); proc.setPlain (Pr::pArp, 1.0f); flash ("Arp  " + n[r - 600]); } }
