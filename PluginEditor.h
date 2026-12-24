@@ -50,6 +50,8 @@ private:
     void drawRing (juce::Graphics&, int i);
     void drawBar (juce::Graphics&);
     void drawArp (juce::Graphics&);
+    void drawFeet (juce::Graphics&);
+    void addFootItems (juce::PopupMenu&, int foot);
     void addArpItems (juce::PopupMenu&);
     void placeArpEditor();
     std::unique_ptr<ArpEditor> arpEditor;
@@ -76,7 +78,7 @@ private:
     double lastPaintMs = 0, askedMs = 0, scaleMs = 0, rendererMs = 0, glowMs = 0;
 
     int glowPc = 100, shownMode = 0, serial = 0, footDown = -1;
-    juce::String drawnArpKey;
+    juce::String drawnArpKey, drawnFeet;
     float ring[2] {}, drawnRing[2] { -1, -1 }, last[NoizeProcessor::numParams] {};
     double toggleMidUntil = 0, statusUntil = 0, learnUntil = 0; bool drawnMoving = false; int drawnMode = -1, drawnFoot = -1;
     juce::String status, learnText, drawnStatus, drawnPreset; float statusAlpha = 0, drawnAlpha = -1;

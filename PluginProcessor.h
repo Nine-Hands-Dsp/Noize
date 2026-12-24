@@ -84,9 +84,23 @@ public:
     juce::String valueText (int i) const;
     bool isLatch() const { return plain (pMode) > 0.5f; }
     bool isBoth() const { return plain (pBoth) > 0.5f; }
-    bool footOn (int i) const { const bool a = plain (pOct1) > 0.5f, b = plain (pOct2) > 0.5f; return i == 1 ? b : a && (! b || isBoth()); }
-    int octaveNow() const { return plain (pOct2) > 0.5f ? 2 : plain (pOct1) > 0.5f ? 1 : 0; }
+    bool footOn (int i) const { const bool a = plain (pOct1) > 0.5f, b = plain (pOct2) > 0.5f; if (feetSplit()) return (i == 0 ? a : b) && (! (a && b) || activeFoot.load() == i); return i == 1 ? b : a && (! b || isBoth()); }
+    int octaveNow() const { if (feetSplit()) return plain (pOct1) > 0.5f || plain (pOct2) > 0.5f ? footOct[activeFoot.load()].load() : 0; return plain (pOct2) > 0.5f ? 2 : plain (pOct1) > 0.5f ? 1 : 0; }
     void pressFoot (int which, bool down);                    // footswitch de la facade (0 = +1, 1 = +2)
+    // footswitchs personnels : chacun garde son propre son (potards utiles, calages, arpege, octave). Coupe : +1 a gauche, +2 a droite.
+    // Presser un footswitch recopie son son dans les reglages ; tourner un potard modifie le footswitch choisi en dernier.
+    static constexpr int numFootParams = 13;
+    static int footParam (int k) { static const int s[numFootParams] { pPanic, pChaos, pSpeed, pRise, pBlend, pSound, pRiseSync, pRiseRhythm, pSpeedSync, pSub, pArp, pArpPattern, pArpRate }; return s[k]; }
+    struct Sound { float v[numFootParams] {}; juce::String steps, arpName, name; int preset = 0; bool edited = false; };
+    bool feetSplit() const { return split.load(); }
+    int footSelected() const { return activeFoot.load(); }
+    int footOctave (int f) const { return feetSplit() ? footOct[f].load() : f + 1; }
+    juce::String footLabel (int f) const;
+    juce::String footName (int f) const { return feetSplit() ? meta[f].name : juce::String(); }
+    bool assignPreset (int f, int preset);                    // 0.. usine, 100 + n = utilisateur
+    void setFootOctave (int f, int octave);
+    void copyFoot (int from, int to);
+    void resetFeet();
     void clearMidi() { for (auto& c : ccMap) c = -1; }
 
     juce::AudioProcessorValueTreeState apvts;
@@ -103,6 +117,23 @@ private:
     void queue (int i, float plainValue);
     float live (int i) const { return pendingSet[i].load (std::memory_order_acquire) ? pending[i].load (std::memory_order_relaxed) : plain (i); }
     void footFromMidi (int which, int value);
+    bool mixing() const { return live (pBoth) > 0.5f && ! split.load(); }
+
+    std::atomic<bool> split { false }, footChanged { false };
+    std::atomic<int> activeFoot { 0 }, footOct[2] { 1, 2 }, trig { 0 };
+    std::atomic<float> footVal[2][numFootParams]; std::atomic<int> footLen[2] { 4, 4 }, footSteps[2][noize::kArpMax];
+    struct Meta { juce::String name, arpName; int preset = 0; bool edited = false; } meta[2]; int metaFoot = 0;      // thread de messages
+    juce::SpinLock footLock;                                  // le thread audio essaie seulement, il n'attend jamais
+    bool wasOn[2] {};
+    void updateFeet();                                        // sous footLock : quel footswitch a la main
+    void activate (int f);
+    void storeActive();
+    void putSound (int f, const Sound&);
+    void startSplit();
+    void renameSelected();
+    Sound soundOf (int preset) const;
+    juce::String feetText();
+    void setFeetText (const juce::String&);
 
     std::atomic<float>* raw[numParams] {};
     juce::RangedAudioParameter* prm[numParams] {};

@@ -1,5 +1,14 @@
 # Changelog Noize
 
+## 3.3.0 (24/12/2026)
+Un son différent sur chaque footswitch.
+- Clic droit sur un footswitch : octave +1 ou +2 au choix, et n'importe quel preset d'usine ou User. Chaque footswitch garde ses propres réglages PANIC, CHAOS, SPEED, RISE, BLEND, son, calages au tempo, octave en dessous et arpège.
+- Les potards suivent le footswitch pressé, et le modifient lui seul. INPUT, OUTPUT, GATE et LATCH / HOLD restent communs.
+- Façade : le nom du preset et l'octave s'affichent sous chaque footswitch. Celui que règlent les potards est à pleine lumière.
+- Passer d'un footswitch à l'autre relance la montée RISE et l'arpège depuis le début.
+- La paire est gardée dans le projet et dans les presets User. « Reset both to +1 / +2 » revient au fonctionnement d'origine.
+- Changement d'octave ou de note d'arpège : le filtre glisse au lieu de sauter, le petit clic a disparu.
+
 ## 3.2.0 (23/12/2026)
 Motif personnel pour l'arpégiateur, et un seul motif au hasard.
 - Edit my pattern : un panneau pour dessiner son motif, de 1 à 16 pas, de -12 à +24 demi-tons, silences compris. On l'entend pendant qu'on le dessine.

@@ -154,6 +154,9 @@ void NoizeProcessor::queue (int i, float v)
 }
 void NoizeProcessor::timerCallback()
 {
+    {
+        const SpinLock::ScopedLockType sl (footLock);                       // le thread audio n'attend pas : il reessaie au bloc suivant
+        if (split.load()) { updateFeet(); meta[metaFoot].preset = currentPreset.load(); meta[metaFoot].edited = edited.load(); meta[metaFoot].arpName = arpName; }
     for (int i = 0; i < numParams; ++i)
         if (pendingSet[i].load (std::memory_order_acquire))
         {
@@ -162,7 +165,164 @@ void NoizeProcessor::timerCallback()
             // la file ne se vide qu'apres l'ecriture : le son ne revient jamais a l'ancienne valeur ; une valeur arrivee entre-temps reste en file
             if (pending[i].load (std::memory_order_relaxed) == v) pendingSet[i].store (false, std::memory_order_release);
         }
+        if (footChanged.exchange (false))                                   // nom du preset et etoile du footswitch qui vient de prendre la main
+        {
+            metaFoot = activeFoot.load(); const auto& mt = meta[metaFoot];
+            currentPreset = mt.preset; edited = mt.edited; arpName = mt.arpName; ++presetSerial;
+        }
+        if (split.load()) storeActive();
+    }
     if (const int p = pendingProgram.exchange (-1); p >= 0) setCurrentProgram (p);
+}
+
+//============================================================================== footswitchs personnels
+void NoizeProcessor::updateFeet()
+{
+    const bool a = live (pOct1) > 0.5f, b = live (pOct2) > 0.5f; int want = activeFoot.load();
+    if (a && b) { if (b && ! wasOn[1]) want = 1; else if (a && ! wasOn[0]) want = 0; }      // les deux : le dernier appuye
+    else if (a) want = 0;
+    else if (b) want = 1;
+    wasOn[0] = a; wasOn[1] = b;
+    if (want != activeFoot.load()) activate (want);
+}
+void NoizeProcessor::storeActive()
+{
+    const int f = activeFoot.load();
+    for (int k = 0; k < numFootParams; ++k) footVal[f][k].store (live (footParam (k)), std::memory_order_relaxed);
+    footLen[f] = arpLen.load(); for (int i = 0; i < arpMax; ++i) footSteps[f][i].store (arpSteps[i].load (std::memory_order_relaxed), std::memory_order_relaxed);
+}
+void NoizeProcessor::activate (int f)
+{
+    storeActive();                                                          // dernieres retouches du footswitch quitte
+    for (int k = 0; k < numFootParams; ++k) if (const float v = footVal[f][k].load (std::memory_order_relaxed); v != live (footParam (k))) queue (footParam (k), v);
+    for (int i = 0; i < arpMax; ++i) arpSteps[i].store (footSteps[f][i].load (std::memory_order_relaxed), std::memory_order_relaxed);
+    arpLen = footLen[f].load(); activeFoot = f; ++trig; footChanged = true;
+}
+String NoizeProcessor::footLabel (int f) const
+{
+    const String o ("+" + String (footOctave (f)));
+    return footName (f).isEmpty() ? o + " OCTAVE" : footName (f).toUpperCase() + "  " + o;
+}
+NoizeProcessor::Sound NoizeProcessor::soundOf (int preset) const
+{
+    Sound s; s.preset = preset;
+    auto at = [&s] (int id) -> float& { for (int k = 0; k < numFootParams; ++k) if (footParam (k) == id) return s.v[k]; jassertfalse; return s.v[0]; };
+    auto rise = [&at] (int i) { if (i >= 1 && i <= 7) at (pRiseRhythm) = (float) i; at (pRiseSync) = i <= 0 ? 0.0f : i == 8 ? 1.0f : 2.0f; };
+    for (int k = 0; k < numFootParams; ++k) s.v[k] = prm[footParam (k)]->convertFrom0to1 (prm[footParam (k)]->getDefaultValue());
+    s.steps = "0 12 7 12";
+    if (preset < 100)
+    {
+        const auto& p = factoryPresets()[(size_t) jlimit (0, (int) factoryPresets().size() - 1, preset)]; s.name = p.name;
+        at (pPanic) = p.panic; at (pChaos) = p.chaos; at (pSpeed) = p.speed; at (pRise) = p.rise; at (pBlend) = p.blend; at (pSound) = (float) p.sound;
+        rise (p.riseSync); at (pSpeedSync) = (float) p.speedSync; at (pSub) = p.sub;
+        if (p.arp > 0) { at (pArp) = 1.0f; at (pArpPattern) = (float) (p.arp - 1); at (pArpRate) = (float) p.arpRate; }
+        return s;
+    }
+    if (const auto root = XmlDocument::parse (NineHandsUserPresets::file ("Noize")))
+        for (auto* e : root->getChildIterator())
+            if (e->getIntAttribute ("slot") == preset - 100)
+            {
+                s.name = "User " + String (preset - 100);
+                for (int k = 0; k < numFootParams; ++k) s.v[k] = (float) e->getDoubleAttribute (id (footParam (k)), s.v[k]);
+                if (e->hasAttribute ("arpSteps")) { s.steps = e->getStringAttribute ("arpSteps"); s.arpName = e->getStringAttribute ("arpName"); }
+                else if (roundToInt (at (pArpPattern)) == noize::arpCustom) at (pArpPattern) = (float) noize::arpRandom;
+                if (e->hasAttribute (id (pRiseSync)) && ! e->hasAttribute (id (pRiseRhythm))) { const int o = roundToInt (e->getDoubleAttribute (id (pRiseSync))); rise (o <= 4 ? o : jmin (8, o + 1)); }
+            }
+    return s;                                                               // nom vide : emplacement vide
+}
+void NoizeProcessor::putSound (int f, const Sound& s)
+{
+    for (int k = 0; k < numFootParams; ++k) footVal[f][k] = s.v[k];
+    const auto t = StringArray::fromTokens (s.steps, " ", ""); footLen[f] = jlimit (1, arpMax, t.size());
+    for (int i = 0; i < arpMax; ++i) footSteps[f][i] = i >= t.size() ? 0 : t[i] == "-" ? noize::kArpRest : jlimit (-12, 24, t[i].getIntValue());
+    meta[f] = { s.name, s.arpName, s.preset, s.edited };
+}
+void NoizeProcessor::startSplit()                                           // les deux footswitchs partent du son en cours, +1 et +2
+{
+    if (split.load()) return;
+    const bool a = live (pOct1) > 0.5f, b = live (pOct2) > 0.5f; const int f = b ? 1 : a ? 0 : activeFoot.load();
+    for (int i = 0; i < 2; ++i) { activeFoot = i; storeActive(); footOct[i] = i + 1; meta[i] = { {}, arpName, currentPreset.load(), edited.load() }; }
+    wasOn[0] = a; wasOn[1] = b; activeFoot = metaFoot = f; split = true;
+}
+bool NoizeProcessor::assignPreset (int f, int preset)
+{
+    const auto s = soundOf (preset); if (s.name.isEmpty()) return false;
+    timerCallback();
+    {
+        const SpinLock::ScopedLockType sl (footLock);
+        startSplit(); const bool off = live (pOct1) < 0.5f && live (pOct2) < 0.5f;
+        if (f == activeFoot.load() || off)                                  // au repos, le footswitch regle passe a l'ecran
+        {
+            if (f != activeFoot.load()) { storeActive(); meta[metaFoot].preset = currentPreset.load(); meta[metaFoot].edited = edited.load(); meta[metaFoot].arpName = arpName; }
+            putSound (f, s);
+            for (int k = 0; k < numFootParams; ++k) queue (footParam (k), s.v[k]);
+            for (int i = 0; i < arpMax; ++i) arpSteps[i] = footSteps[f][i].load();
+            arpLen = footLen[f].load(); activeFoot = metaFoot = f; ++trig;
+            currentPreset = s.preset; edited = false; arpName = s.arpName; footChanged = true;
+        }
+        else putSound (f, s);
+    }
+    timerCallback(); return true;
+}
+void NoizeProcessor::setFootOctave (int f, int o) { const SpinLock::ScopedLockType sl (footLock); startSplit(); footOct[f] = jlimit (1, 2, o); }
+void NoizeProcessor::copyFoot (int from, int to)
+{
+    timerCallback();
+    {
+        const SpinLock::ScopedLockType sl (footLock); startSplit();
+        storeActive();
+        for (int k = 0; k < numFootParams; ++k) footVal[to][k] = footVal[from][k].load();
+        for (int i = 0; i < arpMax; ++i) footSteps[to][i] = footSteps[from][i].load();
+        footLen[to] = footLen[from].load(); footOct[to] = footOct[from].load(); meta[to] = meta[from];
+        if (to == activeFoot.load())
+        {
+            for (int k = 0; k < numFootParams; ++k) queue (footParam (k), footVal[to][k].load());
+            for (int i = 0; i < arpMax; ++i) arpSteps[i] = footSteps[to][i].load();
+            arpLen = footLen[to].load(); currentPreset = meta[to].preset; edited = meta[to].edited; arpName = meta[to].arpName; ++trig; footChanged = true;
+        }
+    }
+    timerCallback();
+}
+void NoizeProcessor::resetFeet() { timerCallback(); const SpinLock::ScopedLockType sl (footLock); split = false; footOct[0] = 1; footOct[1] = 2; for (auto& m : meta) m = {}; ++trig; ++presetSerial; }
+void NoizeProcessor::renameSelected()                                       // preset choisi dans la barre : il va au footswitch qui a la main
+{
+    if (! split.load()) return;
+    const int c = currentPreset.load(); meta[metaFoot].name = c >= 100 ? "User " + String (c - 100) : String (factoryPresets()[(size_t) c].name);
+}
+String NoizeProcessor::feetText()
+{
+    if (! split.load()) return {};
+    timerCallback();
+    XmlElement x ("Feet"); x.setAttribute ("active", activeFoot.load());
+    for (int f = 0; f < 2; ++f)
+    {
+        auto* e = x.createNewChildElement ("Foot"); String s;
+        for (int i = 0; i < footLen[f].load(); ++i) { const int v = footSteps[f][i].load(); s << (i > 0 ? " " : "") << (v == noize::kArpRest ? String ("-") : String (v)); }
+        e->setAttribute ("octave", footOct[f].load()); e->setAttribute ("name", meta[f].name); e->setAttribute ("preset", meta[f].preset); e->setAttribute ("edited", meta[f].edited ? 1 : 0);
+        e->setAttribute ("arpSteps", s); e->setAttribute ("arpName", meta[f].arpName);
+        for (int k = 0; k < numFootParams; ++k) e->setAttribute (id (footParam (k)), (double) footVal[f][k].load());
+    }
+    return x.toString (XmlElement::TextFormat().singleLine().withoutHeader());
+}
+void NoizeProcessor::setFeetText (const String& t)
+{
+    const auto x = XmlDocument::parse (t);
+    const SpinLock::ScopedLockType sl (footLock);
+    split = false; footOct[0] = 1; footOct[1] = 2; footChanged = false;
+    if (x == nullptr || ! x->hasTagName ("Feet") || x->getNumChildElements() != 2) return;
+    int f = 0;
+    for (auto* e : x->getChildIterator())
+    {
+        Sound s; s.name = e->getStringAttribute ("name"); s.steps = e->getStringAttribute ("arpSteps", "0 12 7 12"); s.arpName = e->getStringAttribute ("arpName");
+        s.preset = jlimit (0, 100 + NineHandsUserPresets::numSlots, e->getIntAttribute ("preset")); if (s.preset < 100) s.preset = jmin (s.preset, (int) factoryPresets().size() - 1); s.edited = e->getIntAttribute ("edited") != 0;
+        for (int k = 0; k < numFootParams; ++k) { auto* q = prm[footParam (k)]; s.v[k] = q->convertFrom0to1 (jlimit (0.0f, 1.0f, q->convertTo0to1 ((float) e->getDoubleAttribute (id (footParam (k)), q->convertFrom0to1 (q->getDefaultValue()))))); }
+        putSound (f, s); footOct[f] = jlimit (1, 2, e->getIntAttribute ("octave", f + 1)); ++f;
+    }
+    f = jlimit (0, 1, x->getIntAttribute ("active"));
+    for (int k = 0; k < numFootParams; ++k) queue (footParam (k), footVal[f][k].load());
+    for (int i = 0; i < arpMax; ++i) arpSteps[i] = footSteps[f][i].load();
+    arpLen = footLen[f].load(); activeFoot = metaFoot = f; wasOn[0] = live (pOct1) > 0.5f; wasOn[1] = live (pOct2) > 0.5f;
+    currentPreset = meta[f].preset; edited = meta[f].edited; arpName = meta[f].arpName; split = true; footChanged = true;
 }
 
 //============================================================================== MIDI
@@ -174,13 +334,13 @@ void NoizeProcessor::footFromMidi (int which, int v)
     if (live (pMode) < 0.5f || live (pMidiFs) < 0.5f)                      // HOLD, ou pedalier a accrochage : 127 = allume, 0 = eteint
     {
         if (down != (live (me) > 0.5f)) queue (me, down ? 1.0f : 0.0f);
-        if (down && live (pMode) > 0.5f && live (pBoth) < 0.5f && live (other) > 0.5f) queue (other, 0.0f);
+        if (down && live (pMode) > 0.5f && ! mixing() && live (other) > 0.5f) queue (other, 0.0f);
     }
     else if (down && ! was)                                                // LATCH + pedalier momentane : chaque appui bascule
     {
         const bool on = live (me) < 0.5f;
         queue (me, on ? 1.0f : 0.0f);
-        if (on && live (pBoth) < 0.5f && live (other) > 0.5f) queue (other, 0.0f);
+        if (on && ! mixing() && live (other) > 0.5f) queue (other, 0.0f);
     }
 }
 
@@ -252,6 +412,7 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
     {
         while (len > 0)
         {
+            if (split.load()) if (const SpinLock::ScopedTryLockType tl (footLock); tl.isLocked()) updateFeet();
             const int m = jmin (len, 64);                                   // rampes de la pedale d'expression suivies de pres
             float v[numKnobs];
             for (int k = 0; k < numKnobs; ++k)
@@ -269,7 +430,7 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
             noize::Params p;
             p.panic = v[pPanic]; p.chaos = v[pChaos]; p.speed = v[pSpeed]; p.riseMs = v[pRise];
             p.inputDb = v[pInput]; p.outputDb = v[pOutput]; p.gateDb = v[pGate]; p.blend = v[pBlend];
-            p.clean = live (pSound) > 0.5f; p.sub = live (pSub); p.bothReady = live (pBoth) > 0.5f; p.both = p.bothReady && live (pOct1) > 0.5f && live (pOct2) > 0.5f;
+            p.clean = live (pSound) > 0.5f; p.sub = live (pSub); p.bothReady = mixing(); p.both = p.bothReady && live (pOct1) > 0.5f && live (pOct2) > 0.5f;
             if (const double b = riseBeats(); b >= 0.0) p.riseMs = (float) (b * 60000.0 / bpm);
             if (const int q = roundToInt (live (pSpeedSync)); q > 0)
             {
@@ -278,7 +439,8 @@ void NoizeProcessor::processBlock (AudioBuffer<float>& buf, MidiBuffer& midi)
             }
             p.arp = live (pArp) > 0.5f; p.arpPattern = roundToInt (live (pArpPattern)); p.arpLen = arpLen.load (std::memory_order_relaxed); for (int k = 0; k < arpMax; ++k) p.arpSteps[k] = arpSteps[k].load (std::memory_order_relaxed);
             { const double beats = arpBeats(); p.arpStepMs = beats * 60000.0 / bpm; p.arpPos = ppq >= 0.0 ? (ppq + from * bpm / (60.0 * sr)) / beats : -1.0; }
-            p.octave = live (pOct2) > 0.5f ? 2 : live (pOct1) > 0.5f ? 1 : 0;
+            p.octave = live (pOct2) > 0.5f ? 2 : live (pOct1) > 0.5f ? 1 : 0; p.trig = trig.load (std::memory_order_relaxed);
+            if (split.load() && p.octave > 0) p.octave = footOct[activeFoot.load()].load();
             p.calPanic = live (pCalPanic); p.calPanicRate = live (pCalPanicRate); p.calChaos = live (pCalChaos); p.calSpeed = live (pCalSpeed);
             p.calLoop = live (pCalLoop); p.calKick2 = live (pCalKick2); p.calWetDb = live (pCalWet); p.calGateRel = live (pCalGateRel);
             float* io[2] { buf.getWritePointer (0, from), nOut > 1 ? buf.getWritePointer (1, from) : nullptr };
@@ -312,11 +474,13 @@ String NoizeProcessor::valueText (int i) const { return prm[i]->getCurrentValueA
 void NoizeProcessor::pressFoot (int which, bool down)
 {
     const int me = which == 0 ? pOct1 : pOct2, other = which == 0 ? pOct2 : pOct1;
-    if (! isLatch()) { setPlain (me, down ? 1.0f : 0.0f); return; }
+    if (! isLatch()) { setPlain (me, down ? 1.0f : 0.0f); if (feetSplit()) timerCallback(); return; }
     if (! down) return;
     const bool on = plain (me) < 0.5f;
-    if (on && ! isBoth() && plain (other) > 0.5f) setPlain (other, 0.0f);
-    setPlain (me, on ? 1.0f : 0.0f);
+    setPlain (me, on ? 1.0f : 0.0f);                                        // allume avant d'eteindre l'autre : pas de trou dans le son
+    if (feetSplit()) timerCallback();
+    if (on && ! mixing() && plain (other) > 0.5f) setPlain (other, 0.0f);
+    if (feetSplit()) timerCallback();
 }
 
 //============================================================================== motif personnel de l'arpegiateur
@@ -372,7 +536,7 @@ void NoizeProcessor::setCurrentProgram (int i)
     setPlain (pSound, (float) p.sound); setRiseTiming (p.riseSync); setPlain (pSpeedSync, (float) p.speedSync); setPlain (pSub, p.sub);
     if (p.arp > 0) { setPlain (pArpPattern, (float) (p.arp - 1)); setPlain (pArpRate, (float) p.arpRate); }
     setPlain (pArp, p.arp > 0 ? 1.0f : 0.0f);
-    currentPreset = jlimit (0, getNumPrograms() - 1, i); edited = false; ++presetSerial;
+    currentPreset = jlimit (0, getNumPrograms() - 1, i); edited = false; renameSelected(); ++presetSerial;
 }
 // 2.1.0 : un seul reglage a 8 positions (libre, 1/16, 1/8, 1/4, 1/2, 1, 2, 4 mesures)
 static int riseFrom210 (int old) { return old <= 4 ? jmax (0, old) : jmin (8, old + 1); }
@@ -382,7 +546,7 @@ bool NoizeProcessor::saveUser (int s)
     if (! NineHandsUserPresets::save (*this, "Noize", s, notInPresets())) return false;
     if (auto root = XmlDocument::parse (NineHandsUserPresets::file ("Noize")))                        // le motif personnel suit le preset
     {
-        for (auto* e : root->getChildIterator()) if (e->getIntAttribute ("slot") == s) { e->setAttribute ("arpSteps", arpText()); e->setAttribute ("arpName", arpName); }
+        for (auto* e : root->getChildIterator()) if (e->getIntAttribute ("slot") == s) { e->setAttribute ("arpSteps", arpText()); e->setAttribute ("arpName", arpName); if (split.load()) e->setAttribute ("feet", feetText()); }
         root->writeTo (NineHandsUserPresets::file ("Noize"));
     }
     currentPreset = 100 + s; edited = false; ++presetSerial; return true;
@@ -390,17 +554,20 @@ bool NoizeProcessor::saveUser (int s)
 bool NoizeProcessor::loadUser (int s)
 {
     if (! NineHandsUserPresets::load (*this, "Noize", s)) return false;
+    String feet;
     if (const auto root = XmlDocument::parse (NineHandsUserPresets::file ("Noize")))                  // preset enregistre avant la 2.1.0 : ajouts au neutre
         for (auto* e : root->getChildIterator())
             if (e->getIntAttribute ("slot") == s)
             {
+                feet = e->getStringAttribute ("feet");
                 for (int i : { (int) pSound, (int) pRiseSync, (int) pSpeedSync, (int) pSub, (int) pArp })
                     if (! e->hasAttribute (id (i))) setPlain (i, 0.0f);
                 if (e->hasAttribute ("arpSteps")) setArp (e->getStringAttribute ("arpSteps"), e->getStringAttribute ("arpName"));
                 else if (roundToInt (plain (pArpPattern)) == noize::arpCustom) setPlain (pArpPattern, (float) noize::arpRandom);      // 3.0 / 3.1 : cette place etait Random
                 if (e->hasAttribute (id (pRiseSync)) && ! e->hasAttribute (id (pRiseRhythm))) setRiseTiming (riseFrom210 (roundToInt (e->getDoubleAttribute (id (pRiseSync)))));
             }
-    currentPreset = 100 + s; edited = false; ++presetSerial; return true;
+    if (feet.isNotEmpty()) { setFeetText (feet); timerCallback(); currentPreset = 100 + s; edited = false; ++presetSerial; return true; }      // la paire gauche + droite
+    currentPreset = 100 + s; edited = false; renameSelected(); ++presetSerial; return true;
 }
 String NoizeProcessor::presetName() const
 {
@@ -411,7 +578,9 @@ String NoizeProcessor::presetName() const
 //============================================================================== etat
 void NoizeProcessor::getStateInformation (MemoryBlock& dest)
 {
+    const auto feet = feetText();
     auto st = apvts.copyState();
+    st.setProperty ("feet", feet, nullptr);
     st.setProperty ("preset", currentPreset.load(), nullptr);
     st.setProperty ("edited", edited.load(), nullptr);
     st.setProperty ("arpSteps", arpText(), nullptr); st.setProperty ("arpName", arpName, nullptr);
@@ -432,6 +601,8 @@ void NoizeProcessor::setStateInformation (const void* data, int size)
     if (! st.hasProperty ("arpSteps") && roundToInt (plain (pArpPattern)) == noize::arpCustom) setPlain (pArpPattern, (float) noize::arpRandom);      // 3.0 / 3.1 : cette place etait Random
     if (oldRise > 0) setRiseTiming (riseFrom210 (oldRise));              // projet de la 2.1.0
     if (! isLatch()) for (int i : { (int) pOct1, (int) pOct2 }) if (plain (i) > 0.5f) prm[i]->setValueNotifyingHost (0.0f);   // HOLD : jamais d'octave restee enfoncee
+    setFeetText (st.getProperty ("feet", "").toString());
+    timerCallback();
     ++presetSerial;
 }
 
