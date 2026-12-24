@@ -46,7 +46,7 @@ struct Params
     float sub = 0.0f;                                 // 0..1 : octave en dessous, pendant l'effet
     float lfoHz = 0.0f, lfoPhase = -1.0f;             // balayage de SPEED cale sur le tempo (0 = libre), phase de l'hote (-1 = inconnue)
     float calPanic = 1, calPanicRate = 1, calChaos = 1, calSpeed = 1, calLoop = 1, calKick2 = 1, calWetDb = 0, calGateRel = 1;
-    bool arp = false; int arpPattern = 0; double arpStepMs = 125, arpPos = -1; int arpLen = 4, arpSteps[kArpMax] { 0, 12, 7, 12 };     // arpPos : place dans le morceau, en pas (-1 = libre)
+    bool arp = false; int arpPattern = 0; double arpStepMs = 125, arpPos = -1; int arpLen = 4, arpSteps[kArpMax] { 0, 12, 7, 12 }, trig = 0;     // arpPos : place dans le morceau, en pas (-1 = libre)
 };
 
 // constantes identifiees sur des sons purs et des impulsions enregistres avec The Noise dans REAPER (22 dec. 2026)
@@ -219,7 +219,7 @@ public:
         for (auto& v : voice) v = {};
         for (auto& v : cv) v.start (fs);
         for (auto& f : aa) f = {};
-        roll.prepare (fs); setCutoff (1.0); cleanMix = direct = 0; cleanInc = 1.0 / (0.02 * fs);
+        roll.prepare (fs); cutNow = 0; cutCtr = 0; cutK = 1.0 - std::exp (-8.0 / (0.0025 * fs)); setCutoff (1.0); cleanMix = direct = 0; cleanInc = 1.0 / (0.02 * fs);
     }
     // depart d'un effet : une seule tete au milieu de sa fenetre, l'autre a sa naissance
     void trigger()
@@ -232,10 +232,12 @@ public:
     {
         const double o = std::log2 (std::max (1.0, ratio));
         const double f = std::min (0.45, o <= 1.0 ? (clean ? 0.88 : 1.0) * tune.aa1 * std::exp2 ((1.0 - o) * 0.86) : tune.aa1 * std::pow (tune.aa2 / tune.aa1, o - 1.0) * (clean ? 0.80 : 1.0)) * host;
-        static const double q[] { 0.5098, 0.6013, 0.9000, 2.5629 }; for (int k = 0; k < 4; ++k) aa[k].lowpass (fs, f, q[k]);
+        cutTo = std::log2 (f); if (cutNow == 0) { cutNow = cutTo; tuneFilters(); }      // la limite glisse (write) : un saut du filtre ferait un clic
     }
+    void tuneFilters() { static const double q[] { 0.5098, 0.6013, 0.9000, 2.5629 }; const double f = std::exp2 (cutNow); for (int k = 0; k < 4; ++k) aa[k].lowpass (fs, f, q[k]); }
     void write (float x, bool withLow)
     {
+        if (cutNow != cutTo && (++cutCtr & 7) == 0) { const double e = cutTo - cutNow; cutNow = std::abs (e) < 1.0e-3 ? cutTo : cutNow + e * cutK; tuneFilters(); }
         double y = roll.tick (x); for (auto& f : aa) y = f.tick (y);
         tape.write ((float) y, withLow);
     }
@@ -289,7 +291,7 @@ private:
         return out;
     }
 
-    Tune tune; double fs = 48000, host = 48000, window = 2300, cleanMix = 0, cleanInc = 0.001, direct = 0; uint32_t rng = 1;
+    Tune tune; double fs = 48000, host = 48000, window = 2300, cutNow = 0, cutTo = 0, cutK = 0.03, cleanMix = 0, cleanInc = 0.001, direct = 0; int cutCtr = 0; uint32_t rng = 1;
     Tape tape; Voice voice[3]; CleanVoice cv[3]; Biquad aa[4]; Rolloff roll;
 };
 
@@ -382,7 +384,7 @@ public:
     {
         numCh = std::min (numCh, 2);
         const float in = dbToGain (p.inputDb), out = dbToGain (p.outputDb);
-        if (first) { sIn.snap (in); sOut.snap (out); sBlend.snap (p.blend); sPanic.snap (p.panic); sChaos.snap (p.chaos); sSpeed.snap (p.speed); sSub.snap (p.sub); first = false; }
+        if (first) { sIn.snap (in); sOut.snap (out); sBlend.snap (p.blend); sPanic.snap (p.panic); sChaos.snap (p.chaos); sSpeed.snap (p.speed); sSub.snap (p.sub); trig = p.trig; first = false; }
         const double target = p.octave == 2 ? 24.0 : p.octave == 1 ? 12.0 : 0.0;
         // seuil mesure sur The Noise (crete d'un son pur) : -90,2 dB + 91,6 dB de course (affiche : -90 a 0 dB)
         const float gx = (p.gateDb + 90.0f) / 90.0f;
@@ -433,6 +435,11 @@ public:
             gate += ((hold > 0 ? 1.0f : 0.0f) - gate) * (hold > 0 ? gUp : gate < gCut ? gUp : gDn);   // sous -65 dB, silence franc
 
             // montee reguliere en demi-tons, retour immediat
+            if (p.trig != trig)                                           // l'autre footswitch prend la main : la montee et l'arpege repartent du debut
+            {
+                trig = p.trig;
+                if (oct != 0 && p.octave != 0) { from = 0; glide = 0; dest = target; oct = p.octave; arpOn = false; }
+            }
             if (p.octave != oct)
             {
                 if (oct == 0) for (int c = 0; c < numCh; ++c) { ch[c].main.trigger(); ch[c].second.trigger(); ch[c].subStart(); }
@@ -497,7 +504,7 @@ public:
 private:
     int os = 2; double fi = 96000, ratio2 = 1, fs = 48000, semis = 0, from = 0, dest = 0, glide = 1, ratio = 1, ratioOf = 0;
     Channel ch[2]; Rolloff roll[2]; Smooth sIn, sOut, sBlend, sPanic, sChaos, sSpeed, sSub;
-    bool arpOn = false; int arpIdx = 0; double arpLeft = 0; float restG = 1, restTo = 1, restK = 0.01f; uint32_t arpRng = 12345;
+    int trig = 0; bool arpOn = false; int arpIdx = 0; double arpLeft = 0; float restG = 1, restTo = 1, restK = 0.01f; uint32_t arpRng = 12345;
     float gateRelK = 1, bothG = 0;
     float env = 0, gate = 1, wet = 0, envK = 0, gUp = 1, gDn = 1, wetUp = 1, wetDn = 1, fbTrim = 1, wetG = 1, dryG = 0, gFloor = 0, gCut = 0.00056f, rest = 1;
     int hold = 0, holdN = 1, oct = 0; unsigned ctr = 0; bool first = true, cleanOf = false;
