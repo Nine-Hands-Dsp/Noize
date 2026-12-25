@@ -1,7 +1,6 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
 #include "TitlePath.h"
-#include "NineHandsUserPresets.h"
 using namespace juce;
 
 namespace
@@ -54,7 +53,7 @@ NoizeEditor::NoizeEditor (NoizeProcessor& p) : AudioProcessorEditor (p), proc (p
     }
     for (int i = 0; i < NoizeProcessor::numParams; ++i) last[i] = proc.plain (i);
     glowPc = NineHandsGlow::percent ("Noize");
-    shownMode = proc.isLatch() ? 1 : 0; serial = proc.presetSerial.load();
+    shownMode = proc.isLatch() ? 1 : 0; serial = proc.presetSerial.load(); drawnPreset = proc.presetName();
     for (int i = 0; i < 2; ++i) ring[i] = proc.footOn (i) ? 1.0f : 0.0f;
 
     const double ar = (double) layout::frameW / layout::frameH;
@@ -267,21 +266,15 @@ void NoizeEditor::drawRing (Graphics& g, int i)                             // h
     if (footDown == i) { g.setColour (Colours::black.withAlpha (0.25f)); g.fillEllipse (around (c, footR * 1.96f)); }
 }
 
-void NoizeEditor::drawBar (Graphics& g)                                     // pastille unique : preset, remplace par la ligne d'etat pendant les reglages
+void NoizeEditor::drawBar (Graphics& g)                                     // pastille unique : fleches toujours la, et entre elles le preset ou la ligne d'etat
 {
     Graphics::ScopedSaveState ss (g);
-    const auto r = layout::presetRect; const Colour w (0xffededed);
+    const auto r = layout::presetRect; const Colour w (0xffededed); const bool st = statusAlpha > 0.0f;
     g.setFont (Font (FontOptions (medium).withHeight (layout::presetFont)));
-    if (statusAlpha > 0.0f)
-    {
-        g.setColour (w.withAlpha (statusAlpha));
-        g.drawFittedText (status, r.reduced (r.getHeight() * 0.5f, 0).toNearestInt(), Justification::centred, 1, 0.6f);
-        return;
-    }
     auto arrow = [&] (float x, float s, bool hot) { Path p; const float y = r.getCentreY(); p.addTriangle (x + s * 5.5f, y, x - s * 4.5f, y - 5.5f, x - s * 4.5f, y + 5.5f); g.setColour (w.withAlpha (hot ? 1.0f : 0.6f)); g.fillPath (p); };
     arrow (r.getX() + 20.0f, -1.0f, hover == Hit::prev); arrow (r.getRight() - 20.0f, 1.0f, hover == Hit::next);
-    g.setColour (w.withAlpha (hover == Hit::name ? 1.0f : 0.92f));
-    g.drawFittedText (proc.presetName(), r.reduced (layout::arrowW, 0).toNearestInt(), Justification::centred, 1, 0.7f);
+    g.setColour (w.withAlpha (st || hover == Hit::name ? 1.0f : 0.92f));
+    g.drawFittedText (st ? status : proc.presetName(), r.reduced (layout::arrowW, 0).toNearestInt(), Justification::centred, 1, 0.6f);
 }
 
 void NoizeEditor::capture (float sc)
@@ -294,6 +287,11 @@ void NoizeEditor::capture (float sc)
 
 //============================================================================== timer
 void NoizeEditor::flash (const String& t, double s) { status = t; statusUntil = Time::getMillisecondCounterHiRes() + s * 1000.0; }
+void NoizeEditor::say (const String& t)                                    // message a la place du nom, meme si un preset vient d'etre charge ou enregistre
+{
+    flash (t);
+    serial = proc.presetSerial.load(); for (int i = 0; i < NoizeProcessor::numParams; ++i) last[i] = proc.plain (i);
+}
 
 void NoizeEditor::timerCallback()
 {
@@ -301,6 +299,7 @@ void NoizeEditor::timerCallback()
     const double now = Time::getMillisecondCounterHiRes();
     if (getPeer() != lastPeer || now - rendererMs > 1000.0) { rendererMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex ("Noize", proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setWindowHeight (h); });
     if (resizeSettle > 0) { if (--resizeSettle == 0) rebuildCaches(); }
     else if (now - scaleMs > 250.0) { scaleMs = now; if (std::abs (physical() - cacheScale) > 0.01f) rebuildCaches(); }
     if (askedMs > 0 && isShowing() && now - askedMs > 1500.0 && lastPaintMs < askedMs) { askedMs = 0; lastPeer = nullptr; useSoftwareRenderer(); repaint(); }
@@ -320,7 +319,7 @@ void NoizeEditor::timerCallback()
             const int sy = i == Pr::pRise ? proc.riseTiming() : 0;
             flash (sy > 0 ? "Rise  " + String (Pr::riseName (sy)) + "  (tempo)" : String (Pr::label (i)) + "  " + proc.valueText (i));
             const bool inFactory = i == Pr::pPanic || i == Pr::pChaos || i == Pr::pSpeed || i == Pr::pRise || i == Pr::pBlend;
-            if (inFactory || proc.currentPreset.load() >= 100) proc.edited = true;
+            if (inFactory || proc.currentPreset.load() >= NineHandsPresets::userIndex) proc.edited = true;
         }
         else if (i == Pr::pMode)  flash (v > 0.5f ? "Latch : press to toggle" : "Hold : on while pressed");
         else if (i == Pr::pBoth)  flash (v > 0.5f ? "Both octaves : +1 and +2 mixed" : "Both octaves : +2 wins");
@@ -344,8 +343,7 @@ void NoizeEditor::timerCallback()
     }
     if (const int lt = proc.learnTarget.load(); lt >= 0) flash (String (CharPointer_UTF8 ("MIDI LEARN  \xc2\xb7  ")) + Pr::label (Pr::learnParam (lt)), 0.25);
     if (const int li = proc.lastLearned.exchange (-1); li >= 0) flash (String (Pr::label (Pr::learnParam (li))) + " = CC " + String (proc.ccMap[li].load()));
-    statusAlpha = now < statusUntil ? 1.0f : jmax (0.0f, statusAlpha - 0.12f);
-    if (loaded) statusAlpha = 0.0f;
+    statusAlpha = now < statusUntil && status.isNotEmpty() ? 1.0f : 0.0f;       // la ligne d'etat remplace le nom du preset (sans fondu, jamais d'ecran vide) ; les fleches restent
 
     // lumieres : fondus bornes sur la cible (jamais d'oscillation a l'arrivee)
     for (int i = 0; i < 2; ++i) { const float t = proc.footOn (i) ? 1.0f : 0.0f; ring[i] = t > ring[i] ? jmin (t, ring[i] + 0.45f) : jmax (t, ring[i] - 0.28f); }
@@ -411,19 +409,18 @@ void NoizeEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& 
 }
 
 //============================================================================== presets et menus
-void NoizeEditor::stepPreset (int d)
+void NoizeEditor::stepPreset (int d)                                        // presets d'usine, puis ceux du dossier
 {
-    const int n = proc.getNumPrograms(), c = proc.currentPreset.load();
-    proc.setCurrentProgram (c >= 100 ? (d > 0 ? 0 : n - 1) : (c + d + n) % n);
+    userPresets.step (d, proc.currentPreset.load(), proc.getNumPrograms(), [this] (int i) { proc.setCurrentProgram (i); });
     proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true));
-    statusUntil = 0; statusAlpha = 0;
+    statusUntil = 0;
 }
 void NoizeEditor::addPresetMenus (PopupMenu& m)
 {
     const int c = proc.currentPreset.load();
     PopupMenu f; for (int i = 0; i < proc.getNumPrograms(); ++i) NineHandsMenu::addItem (f, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), NineHandsMenu::icoDot, true, c == i);
-    m.addSubMenu ("Factory presets", f);
-    NineHandsUserPresets::addMenus (m, "Noize", 200, 300, c >= 100 ? c - 100 : -1);
+    m.addSubMenu ("Factory Presets", f);
+    userPresets.add (m, c);
 }
 void NoizeEditor::showPresetMenu()
 {
@@ -432,9 +429,9 @@ void NoizeEditor::showPresetMenu()
     const int c = proc.currentPreset.load();
     for (int i = 0; i < proc.getNumPrograms(); ++i) NineHandsMenu::addItem (m, 100 + i, String (i + 1) + ". " + proc.getProgramName (i), NineHandsMenu::icoDot, true, c == i);
     m.addSeparator();
-    NineHandsUserPresets::addMenus (m, "Noize", 200, 300, c >= 100 ? c - 100 : -1);
+    userPresets.add (m, c);
     const auto a = layout::presetRect.transformedBy (AffineTransform::scale (k())).getSmallestIntegerContainer();
-    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (a)), [s = Component::SafePointer<NoizeEditor> (this)] (int r) { if (s != nullptr) s->handleMenu (r); });
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (a)), [s = Component::SafePointer<NoizeEditor> (this)] (int r) { if (s != nullptr) s->handleMenu (r); });
 }
 
 void NoizeEditor::addArpItems (PopupMenu& a)
@@ -446,34 +443,34 @@ void NoizeEditor::addArpItems (PopupMenu& a)
     for (int i = 0; i < noize::numArpPatterns; ++i) NineHandsMenu::addItem (a, 470 + i, noize::arpPattern (i).name, icoDot, true, pt == i);
     NineHandsMenu::addItem (a, 477, "Random", icoDot, true, pt == noize::arpRandom);
     a.addSeparator();
-    NineHandsMenu::addItem (a, 475, "My pattern" + (proc.arpName.isNotEmpty() ? ":  " + proc.arpName : String()), icoDot, true, pt == noize::arpCustom);
-    NineHandsMenu::addItem (a, 476, "Edit my pattern", icoSettings, true);
+    NineHandsMenu::addItem (a, 475, "My Pattern" + (proc.arpName.isNotEmpty() ? ":  " + proc.arpName : String()), icoDot, true, pt == noize::arpCustom);
+    NineHandsMenu::addItem (a, 476, "Edit My Pattern", icoSettings, true);
     const auto names = proc.arpNames(); PopupMenu lo, de;
     for (int i = 0; i < jmin (90, names.size()); ++i) { NineHandsMenu::addItem (lo, 600 + i, names[i], icoDot, true, pt == noize::arpCustom && names[i] == proc.arpName); NineHandsMenu::addItem (de, 700 + i, names[i], icoClear, true); }
-    a.addSubMenu ("Load pattern", lo, ! names.isEmpty()); a.addSubMenu ("Delete pattern", de, ! names.isEmpty());
+    a.addSubMenu ("Load Pattern", lo, ! names.isEmpty()); a.addSubMenu ("Delete Pattern", de, ! names.isEmpty());
     a.addSeparator();
     static const int order[] { 0, 6, 1, 2, 3, 4, 5 };
     for (int i : order) NineHandsMenu::addItem (a, 480 + i, Pr::arpRateName (i), icoDot, true, rt == i);
 }
 
-void NoizeEditor::addFootItems (PopupMenu& m, int f)
+void NoizeEditor::addFootItems (PopupMenu& m, int f, bool reload)
 {
     using namespace NineHandsMenu; const int b = 2000 + 200 * f, o = proc.footOctave (f); const bool sp = proc.feetSplit(); const auto nm = proc.footName (f);
-    NineHandsMenu::addItem (m, b, "+1 octave", icoDot, true, o == 1); NineHandsMenu::addItem (m, b + 1, "+2 octaves", icoDot, true, o == 2);
+    NineHandsMenu::addItem (m, b, "+1 Octave", icoDot, true, o == 1); NineHandsMenu::addItem (m, b + 1, "+2 Octaves", icoDot, true, o == 2);
     m.addSeparator();
     PopupMenu fa, us;
     for (int i = 0; i < proc.getNumPrograms(); ++i) NineHandsMenu::addItem (fa, b + 10 + i, String (i + 1) + ". " + proc.getProgramName (i), icoDot, true, sp && nm == proc.getProgramName (i));
-    for (int i = 1; i <= NineHandsUserPresets::numSlots; ++i) { const bool ex = NineHandsUserPresets::exists ("Noize", i); NineHandsMenu::addItem (us, b + 60 + i, "User " + String (i) + (ex ? "" : "  (empty)"), icoDot, ex, sp && nm == "User " + String (i)); }
-    m.addSubMenu ("Assign factory preset", fa); m.addSubMenu ("Assign user preset", us);
-    NineHandsMenu::addItem (m, b + 2, f == 0 ? "Copy from right footswitch" : "Copy from left footswitch", icoLoad, sp);
-    NineHandsMenu::addItem (m, b + 3, "Reset both to +1 / +2", icoClear, sp);
+    userPresets.addList (us, idFootUser + 50000 * f, sp && proc.footUser (f).isNotEmpty() ? userPresets.lib.indexOf (proc.footUser (f)) : -1, reload);
+    m.addSubMenu ("Assign Factory Preset", fa); m.addSubMenu ("Assign User Preset", us, us.getNumItems() > 0);
+    NineHandsMenu::addItem (m, b + 2, f == 0 ? "Copy From Right Footswitch" : "Copy From Left Footswitch", icoLoad, sp);
+    NineHandsMenu::addItem (m, b + 3, "Reset Both To +1 / +2", icoClear, sp);
 }
 
 PopupMenu NoizeEditor::buildContextMenu (int li)
 {
     using namespace NineHandsMenu; using Pr = NoizeProcessor;
     PopupMenu m; m.setLookAndFeel (&menuLnf);
-    auto cc = [this] (int i) { const int c = proc.ccMap[i].load(); return c >= 0 ? "CC " + String (c) : String ("not assigned"); };
+    auto cc = [this] (int i) { const int c = proc.ccMap[i].load(); return c >= 0 ? "CC " + String (c) : String ("Not Assigned"); };
     const int lt = proc.learnTarget.load();
     if (li >= 0)
     {
@@ -481,49 +478,49 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
         const String n = foot >= 0 ? String (foot == 0 ? "Left footswitch" : "Right footswitch") : String (Pr::label (Pr::learnParam (li)));
         addHeader (m, menuLnf.f, li < Pr::numKnobs ? icoKnob : icoSwitch, menuAccent, n, "MIDI: " + cc (li));
         if (Pr::learnParam (li) == Pr::pArp) { addArpItems (m); m.addSeparator(); }
-        if (foot >= 0) { addFootItems (m, foot); m.addSeparator(); }
+        if (foot >= 0) { addFootItems (m, foot, true); m.addSeparator(); }
         NineHandsMenu::addItem (m, 1000 + li, "MIDI Learn: " + n, icoMidi, true, lt == li);
         NineHandsMenu::addItem (m, 1100 + li, "Clear MIDI: " + n, icoClear, proc.ccMap[li].load() >= 0);
-        NineHandsMenu::addItem (m, 1200, "Cancel MIDI learn", icoClear, lt >= 0);
+        NineHandsMenu::addItem (m, 1200, "Cancel MIDI Learn", icoClear, lt >= 0);
         return m;
     }
-    addHeader (m, menuLnf.f, icoPedal, menuAccent, "Noize", "Chaotic octave shifter  v" + String (JucePlugin_VersionString));
+    addHeader (m, menuLnf.f, icoPedal, menuAccent, "Noize", "Chaotic Octave Shifter  v" + String (JucePlugin_VersionString));
     addPresetMenus (m);
     m.addSeparator();
     {
         const bool cl = proc.plain (Pr::pSound) > 0.5f;
-        PopupMenu so; NineHandsMenu::addItem (so, 400, "Original  (raw grain)", icoDot, true, ! cl); NineHandsMenu::addItem (so, 401, "Clean  (smooth octave)", icoDot, true, cl);
+        PopupMenu so; NineHandsMenu::addItem (so, 400, "Original  (Raw Grain)", icoDot, true, ! cl); NineHandsMenu::addItem (so, 401, "Clean  (Smooth Octave)", icoDot, true, cl);
         m.addSubMenu ("Sound", so);
         PopupMenu ar; addArpItems (ar); m.addSubMenu ("Arpeggiator", ar);
         PopupMenu ri, sp; const int rs = proc.riseTiming(), ss = roundToInt (proc.plain (Pr::pSpeedSync));
         for (int i = 0; i < Pr::numSync; ++i)
         {
-            NineHandsMenu::addItem (sp, 420 + i, i == 0 ? String ("Free  (SPEED knob)") : String (Pr::syncName (i)), icoDot, true, ss == i);
+            NineHandsMenu::addItem (sp, 420 + i, i == 0 ? String ("Free  (SPEED Knob)") : String (Pr::syncName (i)), icoDot, true, ss == i);
             if (i == 0) sp.addSeparator();
         }
         for (int i : { 0, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8 })
         {
-            NineHandsMenu::addItem (ri, 490 + i, i == 0 ? String ("Free  (RISE knob)") : String (Pr::riseName (i)), icoDot, true, rs == i);
+            NineHandsMenu::addItem (ri, 490 + i, i == 0 ? String ("Free  (RISE Knob)") : String (Pr::riseName (i)), icoDot, true, rs == i);
             if (i == 0) ri.addSeparator();
         }
-        m.addSubMenu ("Rise timing", ri); m.addSubMenu ("Speed sweep timing", sp);
+        m.addSubMenu ("Rise Timing", ri); m.addSubMenu ("Speed Sweep Timing", sp);
         PopupMenu su; const int now = roundToInt (proc.plain (Pr::pSub) * 100.0f);
         for (int i = 0; i <= 4; ++i) NineHandsMenu::addItem (su, 430 + i, i == 0 ? String ("Off") : String (i * 25) + " %", icoDot, true, now == i * 25);
-        m.addSubMenu ("Sub octave (-1)", su);
-        PopupMenu fl, fr; addFootItems (fl, 0); addFootItems (fr, 1); m.addSubMenu ("Left footswitch", fl); m.addSubMenu ("Right footswitch", fr);
+        m.addSubMenu ("Sub Octave (-1)", su);
+        PopupMenu fl, fr; addFootItems (fl, 0, false); addFootItems (fr, 1, false); m.addSubMenu ("Left Footswitch", fl); m.addSubMenu ("Right Footswitch", fr);
         PopupMenu bo; const bool both = proc.isBoth();
-        NineHandsMenu::addItem (bo, 440, "+2 wins", icoSwitch, true, ! both); NineHandsMenu::addItem (bo, 441, "Mix +1 and +2", icoSwitch, true, both);
-        m.addSubMenu ("Both footswitches on", bo, ! proc.feetSplit());
+        NineHandsMenu::addItem (bo, 440, "+2 Wins", icoSwitch, true, ! both); NineHandsMenu::addItem (bo, 441, "Mix +1 And +2", icoSwitch, true, both);
+        m.addSubMenu ("Both Footswitches On", bo, ! proc.feetSplit());
         PopupMenu ch; const bool st = proc.plain (Pr::pChannels) > 0.5f;
-        NineHandsMenu::addItem (ch, 450, "Stereo", icoDot, true, st); NineHandsMenu::addItem (ch, 451, "Mono  (left + right mixed)", icoDot, true, ! st);
+        NineHandsMenu::addItem (ch, 450, "Stereo", icoDot, true, st); NineHandsMenu::addItem (ch, 451, "Mono  (Left + Right Mixed)", icoDot, true, ! st);
         m.addSubMenu ("Channels", ch);
     }
     m.addSeparator();
     PopupMenu midi; midi.addSectionHeader ("MIDI Learn");
     for (int i = 0; i < Pr::numLearn; ++i) NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (Pr::label (Pr::learnParam (i))) + "  (" + cc (i) + ")", i < Pr::numKnobs ? icoMidi : icoSwitch, true, lt == i);
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (1201, "Clear All MIDI Assignments");
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, proc.plain (Pr::pMidiFs) < 0.5f);
     midi.addSeparator();
@@ -532,8 +529,8 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
     m.addSeparator();
     static const char* const names[numSizes] { "60 %", "75 %", "100 %" };
     const int hs[numSizes] { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu ("Noize", numSizes, names, hs, getHeight()));
-    m.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (glowPc));
+    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu ("Noize", numSizes, names, hs, getHeight()));
+    m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPc));
     return m;
 }
 void NoizeEditor::showContextMenu (int li)
@@ -544,12 +541,18 @@ void NoizeEditor::handleMenu (int r)
 {
     using Pr = NoizeProcessor;
     if (r <= 0) return;
+    if (r >= idFootUser)                                                    // preset du dossier donne a un footswitch
+    {
+        const int f = (r - idFootUser) / 50000;
+        if (const auto* u = userPresets.shownEntry ((r - idFootUser) % 50000))
+            say ((f == 0 ? "Left :  " : "Right :  ") + (proc.assignUser (f, *u) ? u->name : String ("could not load this preset")));
+        return;
+    }
+    if (userPresets.handle (r)) return;
     int inst = proc.uiSizeIdx.load();
     if (const int sz = NineHandsWindow::handleSize (r, "Noize", numSizes, inst); sz >= 0) { proc.uiSizeIdx = inst; setWindowHeight (sizeHeight (sz)); return; }
     if (const int pc = NineHandsWindow::handleGlow (r, "Noize")) { glowPc = pc; flash ("Glow  " + String (pc) + " %"); repaint(); return; }
     if (r >= 100 && r < 200) { proc.setCurrentProgram (r - 100); proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true)); }
-    else if (r > 200 && r < 300) proc.loadUser (r - 200);
-    else if (r > 300 && r < 400) { if (proc.saveUser (r - 300)) flash ("Saved  User " + String (r - 300)); }
     else if (r == 400 || r == 401) proc.setPlain (Pr::pSound, (float) (r - 400));
     else if (r >= 490 && r < 490 + Pr::numRise) proc.setRiseTiming (r - 490);
     else if (r == 460 || r == 461) proc.setPlain (Pr::pArp, (float) (r - 460));
@@ -572,7 +575,7 @@ void NoizeEditor::handleMenu (int r)
         if (q <= 1) { proc.setFootOctave (f, q + 1); flash (side + (q == 0 ? "+1 octave" : "+2 octaves")); }
         else if (q == 2) { proc.copyFoot (1 - f, f); flash (side + "copied"); }
         else if (q == 3) { proc.resetFeet(); flash ("Footswitches :  +1 / +2"); }
-        else if (proc.assignPreset (f, q >= 60 ? 40 + q : q - 10)) flash (side + proc.footName (f));
+        else if (proc.assignPreset (f, q - 10)) flash (side + proc.footName (f));
         serial = proc.presetSerial.load(); for (int i = 0; i < Pr::numParams; ++i) last[i] = proc.plain (i);
     }
     else if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) proc.setPlain (Pr::pMidiFs, r == NineHandsWindow::idMomentary ? 1.0f : 0.0f);

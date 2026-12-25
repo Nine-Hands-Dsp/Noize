@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
 #include "NoizeDSP.h"
+#include "NineHandsPresets.h"
 
 //==============================================================================
 // NOIZE (NINE HANDS | DSP) : transposeur d'octave chaotique (+1 / +2), voir NoizeDSP.h.
@@ -77,8 +78,6 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    bool saveUser (int slot);
-    bool loadUser (int slot);
     juce::String presetName() const;
     void setPlain (int i, float plain);                       // thread de messages, avec geste
     float plain (int i) const { return raw[i]->load (std::memory_order_relaxed); }
@@ -92,13 +91,15 @@ public:
     // Presser un footswitch recopie son son dans les reglages ; tourner un potard modifie le footswitch choisi en dernier.
     static constexpr int numFootParams = 13;
     static int footParam (int k) { static const int s[numFootParams] { pPanic, pChaos, pSpeed, pRise, pBlend, pSound, pRiseSync, pRiseRhythm, pSpeedSync, pSub, pArp, pArpPattern, pArpRate }; return s[k]; }
-    struct Sound { float v[numFootParams] {}; juce::String steps, arpName, name; int preset = 0; bool edited = false; };
+    struct Sound { float v[numFootParams] {}; juce::String steps, arpName, name, user; int preset = 0; bool edited = false; };
     bool feetSplit() const { return split.load(); }
     int footSelected() const { return activeFoot.load(); }
     int footOctave (int f) const { return feetSplit() ? footOct[f].load() : f + 1; }
     juce::String footLabel (int f) const;
     juce::String footName (int f) const { return feetSplit() ? meta[f].name : juce::String(); }
-    bool assignPreset (int f, int preset);                    // 0.. usine, 100 + n = utilisateur
+    juce::String footUser (int f) const { return feetSplit() && meta[f].name.isNotEmpty() && meta[f].preset >= NineHandsPresets::userIndex ? meta[f].user : juce::String(); }
+    bool assignPreset (int f, int preset);                    // preset d'usine
+    bool assignUser (int f, const NineHandsPresets::Entry&);   // preset du dossier
     void setFootOctave (int f, int octave);
     void copyFoot (int from, int to);
     void resetFeet();
@@ -106,9 +107,11 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<int> ccMap[numLearn], learnTarget { -1 }, lastLearned { -1 };
-    std::atomic<int> currentPreset { 0 };                     // 0.. usine, 100 + n = utilisateur
+    std::atomic<int> currentPreset { 0 };                     // 0.. usine, 100 = preset du dossier (son nom est dans presets)
     std::atomic<bool> edited { false };                       // reglages modifies depuis le chargement du preset
     std::atomic<int> presetSerial { 0 }, uiSizeIdx { -1 };
+    // presets du dossier choisi (NineHandsPresets.h)
+    NineHandsPresets::Library presets { "Noize", [this] (juce::XmlElement& x) { writeUser (x); }, [this] (const juce::XmlElement& x) { readUser (x); }, [this] { userChosen(); }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Noize").getChildFile ("UserPresets.xml")); } };
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -123,7 +126,7 @@ private:
     std::atomic<bool> split { false }, footChanged { false };
     std::atomic<int> activeFoot { 0 }, footOct[2] { 1, 2 }, trig { 0 };
     std::atomic<float> footVal[2][numFootParams]; std::atomic<int> footLen[2] { 4, 4 }, footSteps[2][noize::kArpMax];
-    struct Meta { juce::String name, arpName; int preset = 0; bool edited = false; } meta[2]; int metaFoot = 0;      // thread de messages
+    struct Meta { juce::String name, arpName, user; int preset = 0; bool edited = false; } meta[2]; int metaFoot = 0;      // thread de messages
     juce::SpinLock footLock;                                  // le thread audio essaie seulement, il n'attend jamais
     bool wasOn[2] {};
     void updateFeet();                                        // sous footLock : quel footswitch a la main
@@ -133,6 +136,14 @@ private:
     void startSplit();
     void renameSelected();
     Sound soundOf (int preset) const;
+    Sound soundOf (const NineHandsPresets::Entry&) const;     // nom vide : fichier illisible
+    bool assignSound (int f, const Sound&);
+    void noteMeta (int f);                                    // preset affiche -> footswitch
+    void showMeta (int f);                                    // footswitch -> preset affiche
+    void writeUser (juce::XmlElement&);
+    void readUser (const juce::XmlElement&);
+    void userChosen();
+    bool renameAfterLoad = false;
     juce::String feetText();
     void setFeetText (const juce::String&);
 

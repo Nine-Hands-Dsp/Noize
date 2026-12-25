@@ -51,7 +51,8 @@ private:
     void drawBar (juce::Graphics&);
     void drawArp (juce::Graphics&);
     void drawFeet (juce::Graphics&);
-    void addFootItems (juce::PopupMenu&, int foot);
+    void addFootItems (juce::PopupMenu&, int foot, bool reload);
+    static constexpr int idFootUser = 400000;                 // + 50000 par footswitch : preset du dossier a lui donner
     void addArpItems (juce::PopupMenu&);
     void placeArpEditor();
     std::unique_ptr<ArpEditor> arpEditor;
@@ -60,6 +61,7 @@ public:
     void openArpEditor (bool open);                                         // panneau de dessin du motif
 private:
     void flash (const juce::String&, double seconds = 2.5);
+    void say (const juce::String&);
     void stepPreset (int);
     void showPresetMenu();
     void showContextMenu (int learnIdx);
@@ -68,6 +70,8 @@ private:
 
     NoizeProcessor& proc;
     NineHandsWindow::HostLock hostLock;
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { say (s); } };
     juce::Typeface::Ptr regular, medium, bold;
     std::unique_ptr<juce::Drawable> logo;
     juce::Image background, toggle, reflet, bgCache, toggleCache[3], refletCache;
