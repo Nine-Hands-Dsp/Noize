@@ -1,5 +1,8 @@
 # Changelog Noize
 
+## 3.4.2 (25/12/2026)
+- Rise : temps affiché en millisecondes entières (« 58 ms » au lieu de « 57.6838 ms »).
+
 ## 3.4.1 (25/12/2026)
 - Façade : les footswitchs et leur texte sont remontés et centrés dans la zone noire.
 - Façade : le logo NINE HANDS | DSP est plus bas, et en gris, comme le métal des footswitchs.

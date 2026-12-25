@@ -99,7 +99,7 @@ AudioProcessorValueTreeState::ParameterLayout NoizeProcessor::createLayout()
     flt (pChaos, unit, 0.5f, pc, unpc);
     flt (pSpeed, unit, 0.5f, pc, unpc);
     NormalisableRange<float> rise (0.0f, 1500.0f); rise.setSkewForCentre (150.0f);
-    flt (pRise, rise, 0.7f, [] (float v, int) { return v >= 1000.0f ? String (v * 0.001f, 2) + " s" : String (v, v < 10.0f ? 1 : 0) + " ms"; },
+    flt (pRise, rise, 0.7f, [] (float v, int) { return v >= 1000.0f ? String (v * 0.001f, 2) + " s" : (v < 10.0f ? String (v, 1) : String (roundToInt (v))) + " ms"; },
          [] (const String& s) { return s.containsIgnoreCase ("ms") ? s.getFloatValue() : (s.containsIgnoreCase ("s") ? s.getFloatValue() * 1000.0f : s.getFloatValue()); });
     flt (pInput, { -24.0f, 24.0f }, 0.0f, db, num);
     flt (pGate, { -90.0f, 0.0f }, -90.0f, [] (float v, int) { return v <= -89.5f ? String ("OFF") : String (roundToInt (v)) + " dB"; },
