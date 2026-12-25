@@ -64,7 +64,7 @@ def main(active=1, name='Alpha Panic', vals=(.62, .55, .4, .3), sm=(.5, .25, 1, 
     svg = open(os.path.join(A, 'NineHandsLogoWhite.svg')).read()
     with sync_playwright() as pw:
         b = pw.chromium.launch(); pg = b.new_page(viewport=dict(width=420, height=60)); pg.set_content('<style>*{margin:0}svg{width:420px;display:block}</style>' + svg[svg.index('<svg'):]); raw = pg.locator('svg').first.screenshot(omit_background=True); b.close()
-    import io; lg = Image.open(io.BytesIO(raw)).convert('RGBA'); paste(img, np.asarray(lg).astype(np.float32), W / 2, 845)
+    import io; lg = Image.open(io.BytesIO(raw)).convert('RGBA'); paste(img, np.asarray(lg).astype(np.float32), W / 2, 865)
     a = bgf[..., 3:]; r = np.dstack([np.clip(img, 0, 255), a]); r[..., :3] = np.where(a > 0, r[..., :3], 0)
     im = Image.fromarray(r.astype(np.uint8), 'RGBA'); base = Image.new('RGBA', im.size, (34, 35, 38, 255)); base.alpha_composite(im); base.convert('RGB').save(os.path.join(ROOT, 'design', out)); return base
 if __name__ == '__main__': main()

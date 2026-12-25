@@ -14,7 +14,7 @@ ACID = np.array([200, 211, 30], np.float32); INK = np.array([19, 19, 21], np.flo
 JW = 14.5; BODY = (JW, 0, W - JW, H); BR = 30.0
 BIG = [(190, 232), (455, 232), (720, 232), (985, 232)]; RB = 62.0
 SMALL = [(190, 432), (388, 432), (787, 432), (985, 432)]; RS = 37.0
-TOG = (587.5, 438); FS = [(252, 772), (923, 772)]; FLAT = 112.0; JY = 452.0
+TOG = (587.5, 438); FS = [(252, 718), (923, 718)]; FLAT = 112.0; JY = 452.0
 PILL = (387.5, 38, 787.5, 76)
 
 def surf(draw):
@@ -79,7 +79,7 @@ def background():
     img = img * (1 - m)[..., None] + (rim * (28 + 95 * lit) + inn * (9 + 9 * (1 - lit)))[..., None]
     for p in FS:
         spr, _, _, _ = pc.footswitch_sprite(FLAT, U, pad=1.9); paste(img, spr, *p)
-    jl, jw, jh = pc.jack_sprite(72, U, -1); jr, _, _ = pc.jack_sprite(72, U, 1)   # embase entiere (ecrou + rondelle), face coupee juste sous l'arete
+    jl, jw, jh = pc.jack_sprite(72, U, -1, 4 / 3); jr, _, _ = pc.jack_sprite(72, U, 1, 4 / 3)   # embase entiere (ecrou + rondelle), face coupee juste sous l'arete
     out = np.zeros((PH, PW, 4), np.float32); y = int(JY * U - jl.shape[0] / 2)
     out[y:y + jl.shape[0], 0:jl.shape[1]] = jl; out[y:y + jr.shape[0], PW - jr.shape[1]:] = jr
     a = body[..., None]; out[..., :3] = out[..., :3] * (1 - a) + img * a; out[..., 3:] = np.maximum(out[..., 3:], a * 255)

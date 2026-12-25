@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project(Noize VERSION 3.4.0 LANGUAGES C CXX)
+project(Noize VERSION 3.4.1 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Windows : aucun redistribuable Visual C++ a installer
@@ -25,6 +25,7 @@ endif()
 juce_add_binary_data(NoizeAssets SOURCES
   assets/background.png assets/toggle_strip.png assets/fs_refl.png
   assets/knob_couronne.png assets/knob_centre.png assets/knob_indicateur.png assets/knob_reflet.png
+  assets/knob_petit_centre.png assets/knob_petit_indicateur.png assets/knob_petit_reflet.png
   assets/NineHandsLogoWhite.svg assets/Poppins-Regular.ttf assets/Poppins-Medium.ttf assets/Poppins-Bold.ttf)
 set_target_properties(NoizeAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 

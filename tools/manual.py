@@ -18,7 +18,7 @@ src = Image.open(os.path.join(R, 'design', 'shots', 'n_main.png')).convert('RGB'
 def buf(im, fmt='PNG', **kw): b = io.BytesIO(); im.save(b, fmt, **kw); b.seek(0); return b
 # capture annotee
 ann = src.copy(); d = ImageDraw.Draw(ann); fnt = ImageFont.truetype(os.path.join(FD, 'Poppins-Bold.ttf'), int(18 * k))
-for n, x, y in [(1, 362, 57), (2, 108, 168), (3, 373, 168), (4, 638, 168), (5, 903, 168), (6, 128, 388), (7, 326, 388), (8, 530, 438), (9, 725, 388), (10, 923, 388), (11, 160, 772), (12, 831, 772), (13, 540, 806)]:
+for n, x, y in [(1, 362, 57), (2, 108, 168), (3, 373, 168), (4, 638, 168), (5, 903, 168), (6, 128, 388), (7, 326, 388), (8, 530, 438), (9, 725, 388), (10, 923, 388), (11, 160, 718), (12, 831, 718), (13, 540, 806)]:
     r = 16 * k; x *= k; y *= k; d.ellipse((x - r, y - r, x + r, y + r), fill='white', outline=(20, 20, 22), width=int(2.5 * k)); d.text((x, y), str(n), font=fnt, fill=(20, 20, 22), anchor='mm')
 def cover_image():
     a = Image.open(os.path.join(R, 'assets', 'background.png')).split()[3].resize(src.size, Image.LANCZOS); cut = Image.new('RGBA', src.size); cut.paste(src, (0, 0), a)

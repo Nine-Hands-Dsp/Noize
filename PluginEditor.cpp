@@ -6,7 +6,7 @@ using namespace juce;
 
 namespace
 {
-    const Colour ink (0xff131315), acid (0xffd6e61f), red (0xffff2a22), halo (0xffd7e221), ringCore (0xfff8ffb8), menuAccent (0xffd6e61f);
+    const Colour steel (0xffa8a19d), ink (0xff131315), acid (0xffd6e61f), red (0xffff2a22), halo (0xffd7e221), ringCore (0xfff8ffb8), menuAccent (0xffd6e61f);
     Image png (const void* d, int n) { return ImageCache::getFromMemory (d, n); }
     Rectangle<float> around (Point<float> c, float s) { return Rectangle<float> (s, s).withCentre (c); }
 
@@ -39,12 +39,15 @@ NoizeEditor::NoizeEditor (NoizeProcessor& p) : AudioProcessorEditor (p), proc (p
     bold    = Typeface::createSystemTypefaceFor (BinaryData::PoppinsBold_ttf, BinaryData::PoppinsBold_ttfSize);
     menuLnf.f = { regular, medium, bold };
     if (auto x = XmlDocument::parse (String::fromUTF8 (BinaryData::NineHandsLogoWhite_svg, BinaryData::NineHandsLogoWhite_svgSize))) logo = Drawable::createFromSVG (*x);
+    if (logo != nullptr) logo->replaceColour (Colours::white, steel);         // gris du bouton des footswitchs
 
     const nh::Knob::Layers l { png (BinaryData::knob_couronne_png, BinaryData::knob_couronne_pngSize), png (BinaryData::knob_centre_png, BinaryData::knob_centre_pngSize),
                                png (BinaryData::knob_indicateur_png, BinaryData::knob_indicateur_pngSize), png (BinaryData::knob_reflet_png, BinaryData::knob_reflet_pngSize) };
+    const nh::Knob::Layers small { l.crown, png (BinaryData::knob_petit_centre_png, BinaryData::knob_petit_centre_pngSize),      // meme epaisseur d'anneau et d'indicateur
+                                   png (BinaryData::knob_petit_indicateur_png, BinaryData::knob_petit_indicateur_pngSize), png (BinaryData::knob_petit_reflet_png, BinaryData::knob_petit_reflet_pngSize) };
     for (int i = 0; i < NoizeProcessor::numKnobs; ++i)
     {
-        knobs[i] = std::make_unique<nh::Knob> (*proc.apvts.getParameter (NoizeProcessor::id (i)), l);
+        knobs[i] = std::make_unique<nh::Knob> (*proc.apvts.getParameter (NoizeProcessor::id (i)), i < 4 ? l : small);
         knobs[i]->onRightClick = [this, i] (const MouseEvent&) { showContextMenu (i); };
         knobs[i]->setTitle (NoizeProcessor::label (i));
         addAndMakeVisible (*knobs[i]);
@@ -389,8 +392,8 @@ void NoizeEditor::mouseDown (const MouseEvent& e)
     if (e.mods.isPopupMenu()) { showContextMenu (learnIndex (h)); return; }
     switch (h)
     {
-        case Hit::toggle: { const float y = e.position.y / k() - layout::togglePos.y;                 // moitie haute = LATCH, moitie basse = HOLD
-                            const bool latch = y < 0; if (latch != proc.isLatch()) { proc.setPlain (NoizeProcessor::pMode, latch ? 1.0f : 0.0f); if (! latch) for (int i : { (int) NoizeProcessor::pOct1, (int) NoizeProcessor::pOct2 }) if (proc.plain (i) > 0.5f) proc.setPlain (i, 0.0f); } break; }
+        case Hit::toggle: { const bool latch = ! proc.isLatch();                              // chaque clic bascule LATCH / HOLD
+                            proc.setPlain (NoizeProcessor::pMode, latch ? 1.0f : 0.0f); if (! latch) for (int i : { (int) NoizeProcessor::pOct1, (int) NoizeProcessor::pOct2 }) if (proc.plain (i) > 0.5f) proc.setPlain (i, 0.0f); break; }
         case Hit::foot1: footDown = 0; proc.pressFoot (0, true); break;
         case Hit::foot2: footDown = 1; proc.pressFoot (1, true); break;
         case Hit::prev:  stepPreset (-1); break;

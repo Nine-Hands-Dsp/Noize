@@ -1,5 +1,12 @@
 # Changelog Noize
 
+## 3.4.1 (25/12/2026)
+- Façade : les footswitchs et leur texte sont remontés et centrés dans la zone noire.
+- Façade : le logo NINE HANDS | DSP est plus bas, et en gris, comme le métal des footswitchs.
+- Façade : les embases jack sont plus hautes d'un tiers.
+- Petits potards : l'anneau et l'indicateur ont la même taille que ceux des gros potards.
+- Inverseur LATCH / HOLD : chaque clic dessus change sa position.
+
 ## 3.4.0 (24/12/2026)
 - Rise timing : 1/64 et 1/32 ajoutés, pour des montées très courtes calées au tempo. Dans le DAW, ils sont aussi dans Rise Rhythm.
 - Les projets et les automations déjà enregistrés gardent leur rythme.

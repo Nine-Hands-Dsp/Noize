@@ -126,7 +126,7 @@ if __name__ == '__main__':
 # est la face collee au boitier. Sur la pedale : IN a droite, OUT a gauche, rondelle vers l'exterieur.
 JACK_BOX = (46, 558, 80, 188)                    # x0, x1, y0, y1 de l'objet dans la photo (px)
 
-def jack_sprite(length_units, AS, side):
+def jack_sprite(length_units, AS, side, tall=1.0):
     """side = +1 (tranche droite, IN) ou -1 (tranche gauche, OUT). Renvoie (rgba float, largeur, hauteur en unites) ;
     le bord colle au boitier est a gauche (side +1) ou a droite (side -1) du sprite."""
     im = _load('jack_photo.png')
@@ -136,7 +136,7 @@ def jack_sprite(length_units, AS, side):
     rot = np.rot90(crop, k=-1 if side > 0 else 1).copy()       # k=-1 : horaire (bas -> gauche) ; k=1 : anti-horaire (bas -> droite)
     h, w = rot.shape[:2]
     k = length_units * AS / h
-    n_w, n_h = max(1, int(round(w * k))), int(round(h * k))
+    n_w, n_h = max(1, int(round(w * k))), int(round(h * k * tall))          # tall : hauteur seule (saillie inchangee)
     pm = rot.copy(); pm[..., :3] *= pm[..., 3:4] / 255.0
     small = cv2.resize(pm, (n_w, n_h), interpolation=cv2.INTER_AREA)
     a = np.clip(small[..., 3] / 255.0, 0, 1)
