@@ -111,7 +111,7 @@ public:
     std::atomic<int> currentPreset { 0 };                     // 0.. usine, 100 = preset du dossier (son nom est dans presets)
     std::atomic<bool> edited { false };                       // reglages modifies depuis le chargement du preset
     std::atomic<int> presetSerial { 0 };
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     // presets du dossier choisi (NineHandsPresets.h)
     NineHandsPresets::Library presets { "Noize", [this] (juce::XmlElement& x) { writeUser (x); }, [this] (const juce::XmlElement& x) { readUser (x); }, [this] { userChosen(); }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Noize").getChildFile ("UserPresets.xml")); } };
 

@@ -63,7 +63,7 @@ NoizeEditor::NoizeEditor (NoizeProcessor& p) : AudioProcessorEditor (p), proc (p
     getConstrainer()->setFixedAspectRatio (ar);
     hostLock.setLimits (w0, defaultH, w1, maxH);
     setOpaque (true);
-    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    // taille de la fenetre : celle choisie pour elle (le temps de la session), sinon la taille par defaut
     sizeKeeper.open (*this, WigaWindowSize::file ("Noize"), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, maxH, [this] (int h) { setWindowHeight (h); });
     rebuildCaches();
     startTimerHz (30);
