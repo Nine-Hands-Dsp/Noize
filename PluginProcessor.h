@@ -4,6 +4,7 @@
 #include <atomic>
 #include "NoizeDSP.h"
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 //==============================================================================
 // NOIZE (NINE HANDS | DSP) : transposeur d'octave chaotique (+1 / +2), voir NoizeDSP.h.
@@ -109,7 +110,8 @@ public:
     std::atomic<int> ccMap[numLearn], learnTarget { -1 }, lastLearned { -1 };
     std::atomic<int> currentPreset { 0 };                     // 0.. usine, 100 = preset du dossier (son nom est dans presets)
     std::atomic<bool> edited { false };                       // reglages modifies depuis le chargement du preset
-    std::atomic<int> presetSerial { 0 }, uiSizeIdx { -1 };
+    std::atomic<int> presetSerial { 0 };
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     // presets du dossier choisi (NineHandsPresets.h)
     NineHandsPresets::Library presets { "Noize", [this] (juce::XmlElement& x) { writeUser (x); }, [this] (const juce::XmlElement& x) { readUser (x); }, [this] { userChosen(); }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Noize").getChildFile ("UserPresets.xml")); } };
 

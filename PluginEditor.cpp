@@ -63,8 +63,8 @@ NoizeEditor::NoizeEditor (NoizeProcessor& p) : AudioProcessorEditor (p), proc (p
     getConstrainer()->setFixedAspectRatio (ar);
     hostLock.setLimits (w0, defaultH, w1, maxH);
     setOpaque (true);
-    const int h = sizeHeight (NineHandsWindow::openIndex ("Noize", proc.uiSizeIdx.load(), numSizes));
-    setSize (roundToInt (h * ar), h);
+    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    sizeKeeper.open (*this, WigaWindowSize::file ("Noize"), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, maxH, [this] (int h) { setWindowHeight (h); });
     rebuildCaches();
     startTimerHz (30);
 }
@@ -299,7 +299,7 @@ void NoizeEditor::timerCallback()
     const double now = Time::getMillisecondCounterHiRes();
     if (getPeer() != lastPeer || now - rendererMs > 1000.0) { rendererMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
-    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex ("Noize", proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setWindowHeight (h); });
+    sizeKeeper.tick();
     if (resizeSettle > 0) { if (--resizeSettle == 0) rebuildCaches(); }
     else if (now - scaleMs > 250.0) { scaleMs = now; if (std::abs (physical() - cacheScale) > 0.01f) rebuildCaches(); }
     if (askedMs > 0 && isShowing() && now - askedMs > 1500.0 && lastPaintMs < askedMs) { askedMs = 0; lastPeer = nullptr; useSoftwareRenderer(); repaint(); }
@@ -527,9 +527,7 @@ PopupMenu NoizeEditor::buildContextMenu (int li)
     NineHandsWindow::addProgramChangeInfo (midi);
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
-    static const char* const names[numSizes] { "60 %", "75 %", "100 %" };
-    const int hs[numSizes] { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu ("Noize", numSizes, names, hs, getHeight()));
+    m.addSubMenu ("Plugin Size", sizeKeeper.menu());
     m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPc));
     return m;
 }
@@ -549,8 +547,7 @@ void NoizeEditor::handleMenu (int r)
         return;
     }
     if (userPresets.handle (r)) return;
-    int inst = proc.uiSizeIdx.load();
-    if (const int sz = NineHandsWindow::handleSize (r, "Noize", numSizes, inst); sz >= 0) { proc.uiSizeIdx = inst; setWindowHeight (sizeHeight (sz)); return; }
+    if (sizeKeeper.handle (r)) return;
     if (const int pc = NineHandsWindow::handleGlow (r, "Noize")) { glowPc = pc; flash ("Glow  " + String (pc) + " %"); repaint(); return; }
     if (r >= 100 && r < 200) { proc.setCurrentProgram (r - 100); proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true)); }
     else if (r == 400 || r == 401) proc.setPlain (Pr::pSound, (float) (r - 400));

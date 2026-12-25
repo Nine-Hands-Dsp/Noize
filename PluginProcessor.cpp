@@ -605,11 +605,12 @@ void NoizeProcessor::getStateInformation (MemoryBlock& dest)
     st.setProperty ("edited", edited.load(), nullptr);
     st.setProperty ("arpSteps", arpText(), nullptr); st.setProperty ("arpName", arpName, nullptr);
     for (int i = 0; i < numLearn; ++i) st.setProperty (String ("cc_") + id (learnParam (i)), ccMap[i].load(), nullptr);
-    if (auto x = st.createXml()) copyXmlToBinary (*x, dest);
+    if (auto x = st.createXml()) { ownSize.save (*x); copyXmlToBinary (*x, dest); }
 }
 void NoizeProcessor::setStateInformation (const void* data, int size)
 {
     auto x = getXmlFromBinary (data, size);
+    if (x != nullptr) ownSize.load (*x);
     if (x == nullptr || ! x->hasTagName (apvts.state.getType())) return;
     auto st = ValueTree::fromXml (*x);
     {
